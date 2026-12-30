@@ -1,0 +1,604 @@
+365Scores
+4M Analytics
+AAI
+ABnet Communication
+abra
+abra Information Technologies
+ACS Motion Control
+AD Knight
+Adaptive6
+Adin Dental Implant Systems
+Aerospike
+AEYE Health
+AGAT Software
+AILight
+AIR
+Airis Labs
+AISAP
+AITAN
+Aitech
+Aiven
+Alice ActiveFence
+Allot
+Altair
+AMD Israel
+Amphenol
+Anchor
+anecdotes
+Anyon Systems
+Apono
+Apptor
+AppWork
+Aqurate Data
+Arato
+Arazim
+Arbox
+Argu
+Arineta
+Armis
+Arpeely
+ART BioScience
+Aryon Security
+Asio Technologies
+Ask-AI
+Assured Allies
+Astrix Security
+Athlete Journey Partnerships
+ATI
+Atlas Invest
+Augmind
+AuraPlayer
+Auto Cool
+Autofleet
+Automat-it
+AvaTrade
+Backline
+Ballerine
+Bank Hapoalim
+Bank Leumi
+Barantech
+BDO Ziv Haft
+Beewise
+Bigabid
+BiltOn
+BIRD Aerosystems
+BlazePod
+Bluebird Aero Systems
+Bluebricks
+BOA Ideas
+BOL Pharma
+Bold
+BrainPOP
+Brava Security
+BRAVE
+Bright Data
+Brightmerge
+Brillix
+Bringoz
+Briya
+Bynet
+C2A Security
+Cal
+CallApp
+CarboFix
+CARRAR
+CBC Israel
+Cellopark
+Cellosign
+Cemento
+Centraleyes
+Centrical
+Cervello
+CET
+Chainlane
+Citrusx
+City Hive
+ClearML
+Clutch Security
+Code Oasis
+CollPlant
+Colmex Group
+Comblack
+Comda
+Commcrete
+Commtact
+Compie
+Compugen
+Confidental
+Conntour
+Converge Bio
+CoolAutomation
+Copyleaks
+Corephotonics
+Cust2Mate
+Cyabra
+CyberArk
+Cyberbit
+Cybereason
+Cyberint
+Cydome
+Cylus
+Cypago
+D-Fend Solutions
+D-ploy
+Dairycs
+Daisy
+DBmaestro
+Deel
+Deep Instinct
+Deeyook
+Delta Galil
+Dexcel Pharma
+Dialog
+DragonflyDB
+DRS RADA
+DRW
+DSIT Solutions
+DualBird
+DuckDuckGo
+Duve
+Eco Wave Power
+Eitan Medical
+Elad Software
+Elspec
+Empiric Earth
+Encore AI
+Enercon
+Engini
+EngRadar
+Enlight Renewable Energy
+Entro Security
+entrypoint
+Envista
+Eternix
+Eureka Security
+Evergreen Finance
+evoke
+Exaware
+Experda
+Experis Israel
+Extreme Group
+EY Israel
+Eybna
+Eyeviation
+Faception
+Facetrom
+Fairtility
+FalkorDB
+Fast Simon
+Faye
+Fhenix
+Finubit
+Fireberry
+Fireside
+Fiverr
+Flanksource
+FlashyApp
+Flexor
+Flo-Optics
+floLIVE
+Flying Production
+FMR
+Forbes Advisor
+Foresight Automotive
+ForSight Robotics
+Foundational
+freesbe
+Freightos
+FTMLS
+FTS
+G-STAT
+G2 Risk Solutions
+Galam
+Galooli
+Gav Systems
+Genway
+Geosoft Systems
+Get SAT
+Gett
+Gilat
+Gini Apps
+GIV Solutions
+Glassbox
+GlassesUSA
+Gloat
+Grove Ventures
+Gtech
+Guardoc
+Hailo
+Hardware Company
+Harmonic
+Harmonya
+Hear.ai
+Heracles
+High Sec Labs
+HighLander
+Hilan
+Holo Or
+HQ
+Human Xtensions
+Hydro X
+IARD
+Ibex Medical Analytics
+IBI
+ICL Group
+IDE Technologies
+IdentifAI Genetics
+iFOR FINTECH
+IMA
+Imagen
+Imagene AI
+Imagry
+impacX
+Imperva
+Incentives Solutions
+InforUMobile
+InfraEdge
+INGIMA
+Ingram Micro
+InsidePacket
+Insighting
+Insurtix
+Intango
+Integrity Labs
+Intelichain
+Intelis
+Intensity Global
+Intezer
+Investing.com
+iPlan
+ISI
+Israel Aerospace Industries
+Israel Electric Corporation
+Israel National Cyber Directorate
+ITsMine
+Jazz
+JDC
+Jedify
+Jether Energy
+Jit
+JLL Israel
+John Bryce
+Johnson Electric
+JourneyZ
+Jungo Connectivity
+JVP
+Kahoona
+Karamba Security
+Keshet
+Kibeeri
+Kipp
+Kitov Systems
+KMS Lighthouse
+Kodem Security
+Konecranes
+Kornit Digital
+Kueez
+Lab42
+Laguna Health
+Lama AI
+Landa
+LeadSpotting
+Lema AI
+LILT
+LinkedIn
+Log-On
+Log-On Software
+Logica-IT
+Loox
+LSports
+Lumen
+Luseed Vascular
+Magalcom
+Magenta Medical
+Magnifica VR
+Magnus Metal
+Magos
+Makat
+Malam Team
+Mami
+MaskYoo
+Matrix
+Matrix IT
+MAX
+MAX Security
+Maytronics
+McCann
+Medasense
+Medinol
+Medisafe
+MedOrion
+Medtechnica
+Megarama Games
+Megayeset
+Meitav
+Memcyco
+Meprolight
+Mer Group
+Merck KGaA
+Meta
+MicroAssembly Technologies
+Miggo Security
+Milestone
+Millennium
+Mind Security
+Mindspace
+Mint
+Minute
+Mobbo
+Mobilicom
+Mobius Protection Systems
+Monticello
+MOONEE
+MoovingON
+morning
+Moveo Source
+MyGenes
+Mylo AI
+N2W Software
+Nanox
+Native
+Naviteq
+Neo Security
+Neologic
+Ness Technologies
+Nestlogic
+Netafim
+Netflix
+Netline
+NETO
+Neuray Labs
+NewCore
+Newphotonics
+Nexar
+NexTenna
+NextTA
+NextVision
+NGsoft
+Niart
+Niio
+Nilus
+Nimble
+Nokod Security
+Nominal
+Novartis
+NoviSign
+NSO
+Nur Ink Innovations
+Nuvoton Israel
+Oak Identity
+Obligo
+Octopus AI
+OdysightAI
+Ofek Aerial
+Ofil
+Okoora
+ONE datAI
+ONE Technologies
+ONE ZERO
+One1
+OneLayer
+Onyx Security
+Opmed.ai
+OpsysTech
+Opti.AI
+Optima Design Automation
+Orbit Communication Systems
+Orca AI
+Oriient
+ORION Security
+Ormat Technologies
+Otorio
+Otterz
+Ottopia
+Ovalix
+Pach Taas
+Panda Tech
+Parknav
+PassportCard
+Paxos
+PayMe
+Payton Planar
+Pcentra
+Peax
+Pecan AI
+Pelles.ai
+PepsiCo
+Perception Point
+Perion
+PhotoMania
+PI-Cardia
+Pillar Security
+Pixellot
+Planet Nine
+PlanetWatchers
+Plarium
+Plataine
+Play Perfect
+Playwork
+Pliops
+PolyPid
+Polytex Technologies
+Precognize
+Prequel
+Prime Security
+Priority Software
+Prisma Photonics
+Profisea Labs
+Prologic
+Protai
+Pvml
+PwC Israel
+QED Science
+Qmarkets
+QualiGate
+Quality AI
+Quantum Art
+Quantum Transistors
+Questar Auto
+RadSee
+Rafael
+Raft Technologies
+Raicol Crystals
+Rapid7
+Razor Labs
+REAL
+RealPlay
+RealSense
+Received
+Reclaim Security
+Red Access
+Redler Technologies
+Remepy
+RepAir
+ReSec Technologies
+Revolut
+Rhino Federated Computing
+Rise
+RoboTiCan
+Robusta Dev
+Roojoom
+Rounds
+RT
+RTC Vision
+Rubidium
+RubyComm
+Rylo
+Safebooks
+SafeWay
+Saguna Networks
+Sapiens
+SaverOne
+Scanovate
+Securepush
+SeeTrue
+SeismicAI
+SENAI
+SENSEER
+Sequans Communications
+Serenno Medical
+Sharegain
+Shavit Software
+Shinez
+Shortical
+Sightec
+SITE123
+SiteAware
+Sivron
+SkillReal
+Skyers
+Slash-in
+Slice Global
+SMARTSHOOTER
+Smiths Group
+Softr
+Source Defense
+SparkBeyond
+Spear
+Spectrum Dynamics Medical
+Speedata
+Spera Security
+Spikerz
+Spinomenal
+SPL Software AG
+Splitit
+Spotlock
+SPYL
+SQLink
+Substrata
+Sunflower
+Sunny Future
+SuperMeat
+TA9
+Tabor Electronics
+TADIRAN GROUP
+TailorMed
+TapMobile
+Teads
+Techbiz Global
+TechSee
+Telit
+Telrad Networks
+TeraCann
+TeraSky
+Teridion
+Terrific
+Teva
+Textify
+The Jewish Agency for Israel
+ThirdEye Systems
+Tikal
+Toka
+Toko
+Tomax
+Tonic Security
+Toonimo
+TopGum
+Traceloop
+TraceSpan
+TradeOne
+TreeX
+Tri-Logical Technologies
+TriEye
+Trigo
+Triso
+trivago
+Trixicon
+TTM Technologies
+Twine
+Typemock
+U.P.PRO
+Ucl Group
+Ultrawis
+UniFabriX
+UNIPaaS
+UpTor
+Utron
+UVision
+Variant
+Variscite
+Vayyar
+Vectria Technologies
+Velotix
+Venice
+Verbit
+Veriti
+Vetric
+vFunction
+Vi
+Viber
+Vishay Precision Group
+Visionary.ai
+VMware
+Volumez
+Vorlon
+Vortex Energy
+Walmart IL
+Waterfall Security
+WaveBL
+Way Security
+Webz.io
+WeDev
+Weebit Nano
+Wematch.live
+Wenrix
+White Hat
+WireX
+Women on Stage
+Workiz
+Worthy
+WSC Sports
+XPlace
+XTEND
+Yad2
+Yael Group
+Yael Korentec Technologies
+YCD
+YouVC
+YuviTal
+Zesty
+ZIM
+ZIMARK
+Zipher
+Zoog
+ZyG

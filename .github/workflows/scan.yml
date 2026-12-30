@@ -1,0 +1,55 @@
+name: scan
+on:
+  schedule:
+    - cron: "3-58/5 * * * *"   # every 5 minutes, the shortest GitHub allows; busy hours can delay a run
+  workflow_dispatch:
+    inputs:
+      command:
+        description: What to run
+        type: choice
+        options: [scan, test, check]
+        default: scan
+
+permissions:
+  contents: write            # only to keep state.json on the "state" branch
+
+concurrency:
+  group: scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Load what was already sent
+        id: memory
+        run: |
+          # Only a clear "there is no such branch" may start with an empty memory. Any other failure stops the run,
+          # because scanning without the memory would send every open job again. For the same reason the first run
+          # saves an empty memory before anything is sent: if saving is not allowed, nothing is sent at all.
+          for try in 1 2 3; do
+            code=0; git ls-remote --exit-code --heads origin state || code=$?
+            if [ "$code" = 2 ]; then
+              echo '{"boards": {}, "seen": {}, "sent": []}' > state.json
+              sh save_state.sh; exit
+            fi
+            if [ "$code" = 0 ] && git fetch --depth=1 origin state && git show FETCH_HEAD:state.json > state.json; then
+              python3 -c 'import json; json.load(open("state.json"))'; exit
+            fi
+            sleep 5
+          done
+          echo "The state could not be read"; exit 1
+
+      - name: Run
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          COMMAND: ${{ inputs.command || 'scan' }}
+        run: python3 bot.py "$COMMAND"
+
+      - name: Save what was already sent
+        if: always() && steps.memory.outcome == 'success'
+        run: sh save_state.sh

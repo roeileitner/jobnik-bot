@@ -1,0 +1,26 @@
+name: discover
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * 6"     # every Saturday: look again for companies that had no job board
+
+permissions:
+  contents: write            # to save the boards it finds in companies.csv
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 discover.py
+      - name: Save the results
+        run: |
+          # The date makes sure there is a commit every week: GitHub switches off the schedules of a public
+          # repository after 60 days without activity.
+          date -u +%F > last_discover.txt
+          git add companies.csv not_found.txt last_discover.txt
+          git config user.name "$GITHUB_REPOSITORY_OWNER"
+          git config user.email "$GITHUB_REPOSITORY_OWNER_ID+$GITHUB_REPOSITORY_OWNER@users.noreply.github.com"
+          git commit --allow-empty -m "Update job boards"
+          git pull --rebase && git push
