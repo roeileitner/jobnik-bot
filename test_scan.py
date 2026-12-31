@@ -455,11 +455,12 @@ def test_mail():
     sample_rows = [
         {"name": "Intel", "ats": "workday", "board": "intel.wd1.myworkdayjobs.com/intel/External", "site": "intel.com"},
         {"name": "KLA", "ats": "workday", "board": "kla.wd1.myworkdayjobs.com/kla/Search", "site": "kla.com"},
+        {"name": "Marvell", "ats": "workday", "board": "marvell.wd1.myworkdayjobs.com/marvell/MarvellCareers", "site": "marvell.com"},
         {"name": "Samsung Israel", "ats": "workday", "board": "sec.wd3.myworkdayjobs.com/sec/Samsung_Careers", "site": ""},
         {"name": "Meta", "ats": "", "board": "", "site": "meta.com"},
     ]
 
-    # 1. LinkedIn HTML email (both separate links and multi-line card link, plus foreign & non-student roles)
+    # 1. LinkedIn HTML email (separate links, multi-line card, slug URL, currentJobId URL, plus foreign & non-student)
     li_email = (
         b"From: LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>\r\n"
         b"Subject: \"software student\": Intel and more\r\n"
@@ -469,15 +470,21 @@ def test_mail():
         b'<div><a href="https://www.linkedin.com/comm/jobs/view/4111111111/?trackingId=abc">Software Engineer Student</a>'
         b'<p>Intel Corporation &middot; Haifa, Israel (Hybrid)</p><p>Actively recruiting</p></div>'
         b'<div><a href="https://il.linkedin.com/comm/jobs/view/4222222222/?ref=1"><div>AI Research Intern</div><div>Meta &middot; Tel Aviv, Israel</div></a></div>'
+        b'<div><a href="https://www.linkedin.com/comm/jobs/view/physical-design-intern-at-marvell-4666666666/?trk=1">Physical Design Intern</a>'
+        b'<p>Yokneam Ilit, North District, Israel</p></div>'
+        b'<div><a href="https://www.linkedin.com/jobs/collections/recommended/?currentJobId=4777777777">Backend Intern</a>'
+        b'<p>KLA &middot; Migdal HaEmek, Israel</p></div>'
         b'<div><a href="https://www.linkedin.com/jobs/view/4333333333/">Software Intern</a><p>Intel &middot; Austin, TX</p></div>'
         b'<div><a href="https://www.linkedin.com/jobs/view/4444444444/">Senior Software Engineer</a><p>Intel &middot; Haifa, Israel</p></div>'
         b'</body></html>'
     )
     li_jobs = mail.parse_email(li_email, sample_rows)
-    li_kept = [(k, c, j["title"], j["url"]) for k, c, j in li_jobs if bot.grade(j)]
+    li_kept = [(k, c, j["title"], j["url"], j["posted"]) for k, c, j in li_jobs if bot.grade(j)]
     assert li_kept == [
-        ("mail|linkedin", "Intel", "Software Engineer Student", "https://www.linkedin.com/jobs/view/4111111111/"),
-        ("mail|linkedin", "Meta", "AI Research Intern", "https://www.linkedin.com/jobs/view/4222222222/"),
+        ("mail|linkedin", "Intel", "Software Engineer Student", "https://www.linkedin.com/jobs/view/4111111111/", None),
+        ("mail|linkedin", "Meta", "AI Research Intern", "https://www.linkedin.com/jobs/view/4222222222/", None),
+        ("mail|linkedin", "Marvell", "Physical Design Intern", "https://www.linkedin.com/jobs/view/4666666666/", None),
+        ("mail|linkedin", "KLA", "Backend Intern", "https://www.linkedin.com/jobs/view/4777777777/", None),
     ], li_kept
 
     # 2. LinkedIn plain-text fallback
@@ -493,14 +500,16 @@ def test_mail():
     lp_jobs = [(c, j["title"], j["url"]) for _, c, j in mail.parse_email(li_plain, sample_rows) if bot.grade(j)]
     assert lp_jobs == [("Intel", "Backend Developer Student", "https://www.linkedin.com/jobs/view/4555555555/")], lp_jobs
 
-    # 3. Workday HTML email (tenant -> clean company name, redirect unwrap, path location)
+    # 3. Workday HTML email (tenant -> clean company name, redirect unwrap, path location, student/intern alert subject)
     wd_email = (
         b"From: KLA Careers <donotreply@myworkday.com>\r\n"
-        b"Subject: Your KLA Job Alert\r\n"
+        b"Subject: Job Alert: Israel Intern\r\n"
         b"Date: Thu, 31 Dec 2026 14:05:00 +0000\r\n"
         b"Content-Type: text/html; charset=utf-8\r\n\r\n"
         b'<html><body>'
         b'<a href="https://kla.wd1.myworkdayjobs.com/en-US/Search/job/Migdal-HaEmek/Software-Student_2601234?source=alert">Software Student</a>'
+        b'<span>Migdal HaEmek, Israel</span>'
+        b'<a href="https://kla.wd1.myworkdayjobs.com/en-US/Search/job/Migdal-HaEmek/Backend-Software-Engineer_2609999">Backend Software Engineer</a>'
         b'<span>Migdal HaEmek, Israel</span>'
         b'<a href="https://click.example.com/?url=https%3A%2F%2Fsec.wd3.myworkdayjobs.com%2FSamsung_Careers%2Fjob%2FTel-Aviv%2FCyber-Intern_R99">View Job</a>'
         b'</body></html>'
@@ -508,6 +517,7 @@ def test_mail():
     wd_jobs = [(k, c, j["title"], j["url"]) for k, c, j in mail.parse_email(wd_email, sample_rows) if bot.grade(j)]
     assert wd_jobs == [
         ("mail|workday", "KLA", "Software Student", "https://kla.wd1.myworkdayjobs.com/Search/job/Migdal-HaEmek/Software-Student_2601234"),
+        ("mail|workday", "KLA", "Backend Software Engineer", "https://kla.wd1.myworkdayjobs.com/Search/job/Migdal-HaEmek/Backend-Software-Engineer_2609999"),
         ("mail|workday", "Samsung Israel", "Cyber Intern", "https://sec.wd3.myworkdayjobs.com/Samsung_Careers/job/Tel-Aviv/Cyber-Intern_R99"),
     ], wd_jobs
 
@@ -523,7 +533,7 @@ def test_mail():
     gen_jobs = [(k, c, j["title"]) for k, c, j in mail.parse_email(gen_email, sample_rows) if bot.grade(j)]
     assert gen_jobs == [("mail|other", "Meta", "Software Engineering Intern")], gen_jobs
 
-    # 5. End-to-end check_mail() in Service: delivers to everyone, respects mute, never scrapes LinkedIn/Workday
+    # 5. End-to-end check_mail() in Service: delivers to everyone, respects mute, honest dates, cross-source dedup
     start(tempfile.mkdtemp())
     companies("A")
     write(DANA, "/start", "Dana")
@@ -545,6 +555,7 @@ def test_mail():
         admin_got = "\n".join(collected(ADMIN))
         dana_got = "\n".join(collected(DANA))
         assert "Software Engineer Student" in admin_got and "KLA" in admin_got and "Samsung Israel" in admin_got, admin_got
+        assert "Opening date not given" in admin_got and "First seen" in admin_got, "email date is not falsely shown as opening date"
         assert "Software Engineer Student" in dana_got and "KLA" not in dana_got and "Samsung Israel" in dana_got, dana_got
         assert any("Mail alerts: active" in ln for ln in service.status())
         assert "Meta" in service.names(), "email-sourced company can be muted with /mute"
@@ -553,6 +564,13 @@ def test_mail():
         sent.clear()
         service.check_mail()
         assert not sent, "mail jobs are not repeated"
+
+        # Cross-source dedup: same company+title arriving via LinkedIn after Workday (different URL/ID) sends nothing
+        dup_from_linkedin = [("mail|linkedin", "KLA", bot.job("999999", "Software Student", "https://www.linkedin.com/jobs/view/999999/", "Migdal HaEmek, Israel"))]
+        mail.fetch_new = lambda state, rows: (dup_from_linkedin, {"validity": "1", "uid": 11})
+        sent.clear()
+        service.check_mail()
+        assert not sent, "same job from LinkedIn after Workday is not repeated"
 
         # Failure is reported in /status without leaking credentials
         mail.fetch_new = lambda state, rows: (_ for _ in ()).throw(RuntimeError("bad login"))

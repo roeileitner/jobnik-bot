@@ -186,10 +186,20 @@ class Service:
         """Store the jobs of one board that are worth an alert. Returns the ones never seen before."""
         now, new = int(time.time()), []
         with self.memory.together():
+            recent = {same_job_key(r["company"], r["title"]): r["job"]
+                      for r in self.memory.run("SELECT job, company, title FROM jobs WHERE listed > ?", now - 30 * 86400)}
             for j in jobs:
                 id = bot.memory_id(key, j)
-                if j["url"].startswith("https://") and bot.grade(j) and not self.memory.run("UPDATE jobs SET listed = ? WHERE job = ? RETURNING job", now, id):
-                    new.append((id, j))
+                if not (j["url"].startswith("https://") and bot.grade(j)):
+                    continue
+                if self.memory.run("UPDATE jobs SET listed = ? WHERE job = ? RETURNING job", now, id):
+                    continue
+                sk = same_job_key(company, j["title"])
+                if sk in recent:
+                    self.memory.run("UPDATE jobs SET listed = ? WHERE job = ?", now, recent[sk])
+                    continue
+                recent[sk] = id
+                new.append((id, j))
         new = list(dict(new).items())
         if fetch_details and new:
             with cf.ThreadPoolExecutor(bot.PER_HOST) as pool:
@@ -611,6 +621,11 @@ def usage_warnings(usage):
 
 
 # ---------------------------------------------------------------- small helpers
+def same_job_key(company, title):
+    """Normalized (company, title) so the same job from a career site, Workday email, and LinkedIn email is sent only once."""
+    return mail.clean_company_key(company), re.sub(r"[^a-z0-9\u0590-\u05ff]+", "", (title or "").lower())
+
+
 def closed(board):
     return (board["error"] or "").startswith("BotCheck")
 

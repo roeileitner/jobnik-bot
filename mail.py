@@ -250,8 +250,21 @@ def clean_workday_url(url):
 
 def linkedin_job_id(url):
     url = unwrap_url(url)
-    m = re.search(r"linkedin\.com/(?:comm/)?jobs/view/(\d+)", url, re.I)
-    return m[1] if m else None
+    for pat in (
+        r"linkedin\.com/(?:comm/)?jobs/view/(?:[^/?#]*-)?(\d+)",
+        r"linkedin\.com/[^?\s]*[?&]currentJobId=(\d+)",
+    ):
+        m = re.search(pat, url, re.I)
+        if m:
+            return m[1]
+    return None
+
+
+def linkedin_company_from_url(url):
+    """Extract company slug from URLs like /jobs/view/physical-design-intern-at-marvell-4123456789."""
+    url = unwrap_url(url)
+    m = re.search(r"linkedin\.com/(?:comm/)?jobs/view/[^/?#]+-at-([a-z0-9-]+)-\d+", url, re.I)
+    return m[1].replace("-", " ").title() if m else ""
 
 
 def title_from_workday_path(path):
@@ -270,7 +283,7 @@ def location_from_workday_path(path):
 
 
 # ---------------------------------------------------------------- parsers
-def parse_linkedin(subject, html_body, plain_body, posted, index):
+def parse_linkedin(subject, html_body, plain_body, index):
     """Extract jobs from a LinkedIn job alert email."""
     out = {}  # job_id -> (company, job_dict)
     email_in_israel = bool(bot.ISRAEL.search(subject))
@@ -301,27 +314,32 @@ def parse_linkedin(subject, html_body, plain_body, posted, index):
                 elif n_text:
                     nearby.append(n_text)
             company, where = _extract_linkedin_meta(nearby, title)
+            if not company:
+                company = linkedin_company_from_url(href)
             company = match_company(company, index, "LinkedIn")
             israel = bool(bot.ISRAEL.search(where)) or (not where and email_in_israel)
             url = f"https://www.linkedin.com/jobs/view/{jid}/"
-            out[jid] = (company, bot.job(jid, title, url, where, posted, "", israel))
+            out[jid] = (company, bot.job(jid, title, url, where, None, "", israel))
 
     if not out and plain_body:
         lines = [ln.strip() for ln in plain_body.splitlines() if ln.strip()]
         for i, line in enumerate(lines):
-            jids = [linkedin_job_id(u.rstrip(").,;>")) for u in re.findall(r"https?://\S+", line)]
-            jid = next((j for j in jids if j), None)
-            if not jid or jid in out:
+            urls = [u.rstrip(").,;>") for u in re.findall(r"https?://\S+", line)]
+            matched = next(((u, linkedin_job_id(u)) for u in urls if linkedin_job_id(u)), None)
+            if not matched or matched[1] in out:
                 continue
+            raw_url, jid = matched
             prev = [ln for ln in lines[max(0, i - 4):i] if "http://" not in ln and "https://" not in ln and not LINKEDIN_NOISE.match(ln)]
             if not prev:
                 continue
             title = prev[0]
             company, where = _extract_linkedin_meta(prev[1:], title)
+            if not company:
+                company = linkedin_company_from_url(raw_url)
             company = match_company(company, index, "LinkedIn")
             israel = bool(bot.ISRAEL.search(where)) or (not where and email_in_israel)
             url = f"https://www.linkedin.com/jobs/view/{jid}/"
-            out[jid] = (company, bot.job(jid, title, url, where, posted, "", israel))
+            out[jid] = (company, bot.job(jid, title, url, where, None, "", israel))
 
     return [("mail|linkedin", company, j) for company, j in out.values()]
 
@@ -340,15 +358,19 @@ def _extract_linkedin_meta(lines, title):
         if sep in first:
             company, where = first.split(sep, 1)
             return company.strip(), where.strip()
+    if bot.ISRAEL.search(first) and len(cleaned) == 1:
+        return "", first
     company = first
     where = cleaned[1] if len(cleaned) > 1 else ""
     return company, where
 
 
-def parse_workday(subject, sender_name, html_body, plain_body, posted, index):
+def parse_workday(subject, sender_name, html_body, plain_body, index):
     """Extract jobs from a Workday job alert email."""
     out = {}  # canonical_id -> (company, job_dict)
     email_in_israel = bool(bot.ISRAEL.search(subject))
+    # If the user named the Workday alert after Student/Intern (e.g. "Israel Intern"), trust Workday's job-type filter
+    kind_hint = "student" if bot.STUDENT.search(subject) else ""
 
     if html_body:
         tokens = html_tokens(html_body)
@@ -376,7 +398,7 @@ def parse_workday(subject, sender_name, html_body, plain_body, posted, index):
                     break
             company = index["workday"].get(host) or index["workday"].get(tenant) or match_company(sender_name, index, tenant.title())
             israel = bool(bot.ISRAEL.search(where)) or (not where and email_in_israel)
-            out[cid] = (company, bot.job(cid, title, clean_url, where, posted, "", israel))
+            out[cid] = (company, bot.job(cid, title, clean_url, where, None, kind_hint, israel))
 
     if not out and plain_body:
         lines = [ln.strip() for ln in plain_body.splitlines() if ln.strip()]
@@ -398,18 +420,18 @@ def parse_workday(subject, sender_name, html_body, plain_body, posted, index):
                         break
                 company = index["workday"].get(host) or index["workday"].get(tenant) or match_company(sender_name, index, tenant.title())
                 israel = bool(bot.ISRAEL.search(where)) or (not where and email_in_israel)
-                out[cid] = (company, bot.job(cid, title, clean_url, where, posted, "", israel))
+                out[cid] = (company, bot.job(cid, title, clean_url, where, None, kind_hint, israel))
 
     return [("mail|workday", company, j) for company, j in out.values()]
 
 
-def parse_generic(subject, sender_name, sender_addr, html_body, posted, index):
+def parse_generic(subject, sender_name, sender_addr, html_body, index):
     """Fallback for job alert emails from other closed companies (Meta, IAI, Rafael, AMD, etc.)."""
     if not html_body:
         return []
     domain = sender_addr.rsplit("@", 1)[-1].lower() if "@" in sender_addr else ""
     base_domain = ".".join(domain.split(".")[-2:]) if domain.count(".") >= 1 else domain
-    company = index["domain"].get(domain) or index["domain"].get(base_domain) or match_company(sender_name, index, base_domain.split(".")[0].title())
+    default_company = index["domain"].get(domain) or index["domain"].get(base_domain) or match_company(sender_name, index, base_domain.split(".")[0].title())
     email_in_israel = bool(bot.ISRAEL.search(subject))
 
     out = {}
@@ -423,16 +445,22 @@ def parse_generic(subject, sender_name, sender_addr, html_body, posted, index):
         title = text.strip()
         if not title or len(title) < 6 or len(title) > 180 or SKIP_LINK_TEXT.match(title) or not bot.STUDENT.search(title):
             continue
-        where = ""
-        for n_kind, _, n_text in tokens[i + 1:i + 5]:
-            if n_kind == "link":
-                break
-            if n_text and bot.ISRAEL.search(n_text) and len(n_text) < 120:
-                where = n_text
-                break
+        nearby = [n_text for n_kind, _, n_text in tokens[i + 1:i + 6] if n_kind != "link" and n_text]
+        company, where = default_company, ""
+        if "linkedin.com" in domain:
+            li_company, li_where = _extract_linkedin_meta(nearby, title)
+            if li_company:
+                company = match_company(li_company, index, default_company)
+            if li_where:
+                where = li_where
+        if not where:
+            for n_text in nearby:
+                if bot.ISRAEL.search(n_text) and len(n_text) < 120:
+                    where = n_text
+                    break
         israel = bool(bot.ISRAEL.search(where)) or (not where and email_in_israel)
         clean = url.split("#", 1)[0]
-        out.setdefault(clean, (company, bot.job(clean, title, clean, where, posted, "", israel)))
+        out.setdefault(clean, (company, bot.job(clean, title, clean, where, None, "", israel)))
     return [("mail|other", company, j) for company, j in out.values()]
 
 
@@ -441,18 +469,17 @@ def parse_email(raw_bytes, companies_rows=None):
     msg = email.message_from_bytes(raw_bytes)
     subject = decode_header_text(msg.get("Subject"))
     sender_name, sender_addr = email.utils.parseaddr(decode_header_text(msg.get("From")))
-    posted = message_date(msg)
     html_body, plain_body = message_bodies(msg)
     index = company_index(companies_rows or [])
     combined = (html_body + "\n" + plain_body)
 
     jobs = []
     if "linkedin.com" in sender_addr.lower() or "linkedin.com/" in combined.lower():
-        jobs = parse_linkedin(subject, html_body, plain_body, posted, index)
+        jobs = parse_linkedin(subject, html_body, plain_body, index)
     if not jobs and ("myworkday" in sender_addr.lower() or "myworkdayjobs.com" in combined.lower()):
-        jobs = parse_workday(subject, sender_name, html_body, plain_body, posted, index)
+        jobs = parse_workday(subject, sender_name, html_body, plain_body, index)
     if not jobs:
-        jobs = parse_generic(subject, sender_name, sender_addr, html_body, posted, index)
+        jobs = parse_generic(subject, sender_name, sender_addr, html_body, index)
     return jobs
 
 
