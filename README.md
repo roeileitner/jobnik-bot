@@ -7,6 +7,7 @@ Telegram. Python standard library only, nothing to install. It never applies to 
 |---|---|
 | `server.py` | The program that runs all day: scans, sends, answers people, warns about usage |
 | `bot.py` | Reads the job boards and decides which jobs are worth an alert |
+| `details.py` | Picks what you do and what they ask for out of a job's description, for the alert |
 | `companies.csv` | The companies. A row with an empty `ats` has no known job board yet and is skipped |
 | `discover.py` | Finds the job board of companies that have none yet. The server runs it every Saturday |
 | `not_found.txt` | Companies without a job board that could be found |
@@ -63,6 +64,8 @@ Anyone can send `/start` to the bot, but gets nothing until you press **Approve*
 | `/users`, `/status` | Only for you: people, boards and usage |
 
 ## 5. Usage warnings
+Two weeks and again a few days before Google's 90-day trial ends, you are reminded to activate the full account.
+
 You get a message at 80%, 95% and 100% of the month's free traffic or credit, when the month is on course to pass a limit, when the
 disk is nearly full, and when the server is not the free kind. Limits: `TRAFFIC_LIMIT_GB` (200) and `CREDIT_USD` (10) in
 `/etc/jobnik.env`. The credit is an estimate for this bot only. Set a budget alert in Google Cloud for the real bill.

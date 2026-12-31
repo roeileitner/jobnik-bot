@@ -1,5 +1,6 @@
 """python test_scan.py - runs the whole service with made-up boards, people and a made-up Telegram. Nothing is sent, no website is read."""
 import contextlib
+import html
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import urllib.request
 from datetime import datetime
 
 import bot
+import details
 import server
 
 ADMIN, DANA, OMER = 1, 2, 3
@@ -31,7 +33,8 @@ def fake_telegram(text, chat=None, silent=False, buttons=None):
 def fake_reader(board):
     if board in broken:
         raise ValueError("no job list")
-    return [bot.job(t, t, f"https://example.com/{t}", "Haifa", posted="2026-12-10") for t in boards[board]]
+    about = "<h3>Requirements</h3><li>Student in second year</li>"
+    return [bot.job(t, t, f"https://example.com/{t}", "Haifa", posted="2026-12-10", about=about) for t in boards[board]]
 
 
 def collected(chat):
@@ -91,7 +94,7 @@ def test_scans(folder):
     assert scan() == [], "Telegram is down"
     telegram_works[0] = True
     new = scan()
-    assert len(new) == 1 and "Software Student 2" in new[0], "sent once Telegram is back"
+    assert len(new) == 1 and "Software Student 2" in new[0] and "• Student in second year" in new[0], "sent once Telegram is back"
     assert scan() == [], "and only once"
 
     boards["A"] += ["Python Intern", "Python Intern"]
@@ -220,6 +223,57 @@ def test_import():
     assert "Kernel Student" in text and not any(f">{j['title']}<" in text for j in old), "only what GitHub had not sent"
 
 
+def test_trial():
+    start(tempfile.mkdtemp())
+    now, day = time.time(), 86400
+    service.watch_trial(now)
+    service.memory.put("usage", {"machine": "e2-micro"})
+    counts = []
+    for n in (74, 75, 76, 85, 86, 200):
+        sent.clear()
+        service.watch_trial(now + n * day + 60)
+        counts.append(len(sent))
+    assert counts == [0, 1, 0, 1, 0, 0], "a reminder two weeks and a few days before the trial ends"
+
+
+def test_details():
+    """Small copies of how job descriptions are written."""
+    page = """<nav>Home</nav><h1>Software Student</h1><p>Acme is a world leader in rockets.</p><h3>What you'll do</h3><ul><li>Develop tools in Python &amp; C++</li>
+      <li>We are a great team</li><li>Write tests</li></ul><h3>Basic Qualifications</h3><ul><li>Highly motivated team player</li><li>B.Sc. student, 3 semesters left</li><li>Knowledge of Java</li></ul>
+      <h3>Nice to have</h3><li>Knowledge of Rust</li><li>Two days a week (mandatory)</li><h3>Benefits</h3><li>Experience free lunch</li><script>var requirements = 1</script>"""
+    want = (["Develop tools in Python & C++"], ["B.Sc. student, 3 semesters left", "Knowledge of Java", "Two days a week (mandatory)"])
+    assert details.pick(details.description(page)) == want, details.pick(details.description(page))
+    hebrew = "<div>תיאור התפקיד:</div><div>פיתוח כלים לצוות התוכנה</div><div>דרישות:</div><div>סטודנט.ית למדעי המחשב</div>"
+    assert details.pick(html.escape(hebrew)) == (["פיתוח כלים לצוות התוכנה"], ["סטודנט.ית למדעי המחשב"]), "Hebrew, and escaped twice as Elbit does"
+    text = "<p><b>Responsibilities</b></p><ul><li>Develop drivers for chips</li></ul><p>Requirements:</p><ul><li>Student in second year</li></ul>"
+    feeds = {"workday": {"jobPostingInfo": {"startDate": "2026-12-10", "jobDescription": text}}, "greenhouse": {"content": html.escape(text)},
+             "oracle": {"items": [{"ExternalDescriptionStr": "<p>Develop drivers for chips</p>", "ExternalQualificationsStr": "<li>Student in second year</li>", "CorporateDescriptionStr": "x" * 50}]},
+             "smartrecruiters": {"jobAd": {"sections": {"a": {"title": "Job Description", "text": "Develop drivers for chips"}, "b": {"title": "Qualifications", "text": "Student in second year"}}}},
+             "comeet": {"details": [{"name": "Responsibilities", "value": "<p>Develop drivers for chips</p>"}, {"name": "Requirements", "value": "<li>Student in second year</li>"}]}}
+    feeds["oracle"]["items"][0]["ExternalDescriptionStr"] += " " * 20
+    feeds["oracle"]["items"][0]["ExternalQualificationsStr"] += " " * 20
+    real = bot.download
+    try:
+        for name, feed in feeds.items():
+            bot.download = lambda url: json.dumps(feed)
+            j = details.complete(bot.job(1, "x", "https://x", details="https://y"))
+            assert (j["do"], j["need"]) == (["Develop drivers for chips"], ["Student in second year"]), (name, j)
+            assert name != "workday" or bot.date_text(j) == "Posted 10 Dec 2026", "the date comes with the same request"
+        bot.download = lambda url: 1 / 0
+        j = details.complete(bot.job(1, "x", "https://x"))
+        assert not j["do"] and not j["need"] and bot.date_text(j) == "no date given", "a broken page does not stop the alert"
+        for bad in ("", "{", "{}", "<p>nothing</p>", "[1]"):
+            bot.download = lambda url: bad
+            with contextlib.redirect_stdout(logs):
+                assert details.complete(bot.job(1, "x", "https://x"))["need"] == []
+    finally:
+        bot.download = real
+    long = details.pick("<h3>Requirements</h3><li>" + "Student who knows many different programming languages " * 9 + "</li>")[1][0]
+    assert len(long) <= details.LONGEST and long.endswith("…")
+    longest = details.text_for(["<" * details.LONGEST] * details.MOST_DO, ["&" * details.LONGEST] * details.MOST_NEED)
+    assert len(html.unescape(longest)) < 1200 and "<<" not in longest, "always fits in one message, and is never read as formatting"
+
+
 def test_usage():
     day = lambda d, h=0: datetime(2027, 1, d, h, tzinfo=server.BILLING_TIME)
     counter = [0]
@@ -298,13 +352,6 @@ def test_readers():
     day = bot.when("2026-12-10")
     assert bot.date_text(bot.job(1, "x", "", posted="2026-12-10")) == "Posted 10 Dec 2026"
     assert bot.date_text(bot.job(1, "x", "", updated="2020-12-10"), short=True) == "updated 10 Dec 2020", "an update is not called a posting date"
-    real, bot.download = bot.download, lambda url: r'{\"datePosted\":\"2026-12-10\"}' if "good" in url else 1 / 0
-    try:
-        assert bot.look_up_date(bot.job(1, "x", "https://good"))["posted"] == day
-        assert bot.date_text(bot.look_up_date(bot.job(1, "x", "https://bad"))) == "no date given", "a broken page does not stop the alert"
-    finally:
-        bot.download = real
-
     pages = {  # small copies of how these sites write their lists
         "links": '<a href="/jobs/1">C++ Student</a><p>Israel</p><a href="/jobs/2">Data Student</a><p>London</p>',
         "avature": "<rss><item><title><![CDATA[Software Student]]></title><description><![CDATA[Israel]]></description><link>https://x/7</link></item>"
@@ -369,6 +416,8 @@ def main():
     test_people()
     test_import()
     test_usage()
+    test_trial()
+    test_details()
     test_workday()
     test_readers()
     print("everything behaves")

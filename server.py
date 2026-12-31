@@ -29,11 +29,12 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 import bot
+import details
 
 DATA = os.environ.get("DATA_DIR") or bot.HERE
 SUMMARY_HOUR = 9             # the daily message to the admin, Israel time
 OPEN_HOURS = 12              # a job counts as open while its board listed it in the last hours (some boards are read fully only every few hours)
-LIST_FROM = 6                # this many jobs at once are sent as a list, not as separate alerts
+LIST_FROM = 11               # this many jobs at once are sent as a list, not as separate alerts
 MAX_WAITING = 20             # requests to join that wait for an answer; protects the admin from floods
 ON_COURSE_DAYS = 5           # days of a month before its usage is projected to the end of the month
 
@@ -61,7 +62,7 @@ class Memory:
             CREATE TABLE IF NOT EXISTS muted (chat INTEGER, company TEXT, PRIMARY KEY (chat, company));
             CREATE TABLE IF NOT EXISTS handled (chat INTEGER, job TEXT, day TEXT, PRIMARY KEY (chat, job));
             CREATE TABLE IF NOT EXISTS jobs (job TEXT PRIMARY KEY, company TEXT, grade INTEGER, title TEXT, url TEXT, place TEXT,
-                                             posted TEXT, updated TEXT, first INTEGER, listed INTEGER);
+                                             posted TEXT, updated TEXT, first INTEGER, listed INTEGER, summary TEXT);
             CREATE TABLE IF NOT EXISTS boards (board TEXT PRIMARY KEY, known INTEGER DEFAULT 0, fails INTEGER DEFAULT 0, tried INTEGER DEFAULT 0, error TEXT);
             CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT);""")
 
@@ -130,7 +131,7 @@ class Service:
             groups = list(groups.values())
             if len(groups) < LIST_FROM:
                 for same in groups:
-                    bot.telegram(bot.alert(same[0]["company"], as_job(same[0]), same[0]["grade"] == 2), chat)
+                    bot.telegram(bot.alert(same[0]["company"], as_job(same[0]), same[0]["grade"] == 2) + "\n" + same[0]["summary"], chat)
                     self.mark(chat, same)
                 return
             for start in range(0, len(groups), 10):  # each part is remembered as soon as Telegram accepted it
@@ -189,12 +190,12 @@ class Service:
                     new.append((id, j))
         new = list(dict(new).items())
         with cf.ThreadPoolExecutor(bot.PER_HOST) as pool:
-            list(pool.map(bot.look_up_date, [j for _, j in new]))
+            list(pool.map(details.complete, [j for _, j in new]))
         with self.memory.together():
             for id, j in new:
                 day = lambda d: d and d.isoformat()
-                self.memory.run("INSERT OR REPLACE INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", id, company, bot.grade(j), j["title"], j["url"],
-                                j["where"], day(j["posted"]), day(j["updated"]), now, now)
+                self.memory.run("INSERT OR REPLACE INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", id, company, bot.grade(j), j["title"], j["url"],
+                                j["where"], day(j["posted"]), day(j["updated"]), now, now, details.text_for(j["do"], j["need"]))
         return [id for id, _ in new]
 
     def scan(self):
@@ -236,7 +237,7 @@ class Service:
     def scan_forever(self):
         while True:
             started = time.time()
-            for step in (self.scan, self.watch_usage, self.daily_message, self.weekly_search):
+            for step in (self.scan, self.watch_usage, self.watch_trial, self.daily_message, self.weekly_search):
                 try:
                     step()
                     if step == self.scan:
@@ -428,6 +429,21 @@ class Service:
         if local.hour >= SUMMARY_HOUR and self.memory.get("summary") != local.strftime("%Y-%m-%d") and self.memory.get("last_scan"):
             bot.long_message(self.status(), self.admin, silent=True)
             self.memory.put("summary", local.strftime("%Y-%m-%d"))
+
+    def watch_trial(self, now=None):
+        """Google stops the server when the 90 free days end, unless the account is upgraded. The bot cannot see the real date,
+        so it counts from its own first day, which is a little later."""
+        now = now or time.time()
+        began = self.memory.get("began")
+        if not began:
+            return self.memory.put("began", int(now))
+        days = (now - began) / 86400
+        for day in (85, 75):
+            if days >= day and self.memory.get("trial", 0) < day and (self.memory.get("usage") or {}).get("machine"):
+                if self.tell_admin("⏰ <b>Google Cloud's 90-day trial ends soon.</b> If you haven't yet, press \"Activate full account\" in Google Cloud, or Google stops the server and the bot with it. "
+                                   "The server and its monthly allowance stay free. Set a budget alert at the same time, because your card can then be charged."):
+                    self.memory.put("trial", day)
+                return
 
     def watch_usage(self):
         usage = measure(self.memory.get("usage"))

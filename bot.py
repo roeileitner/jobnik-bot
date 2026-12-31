@@ -182,16 +182,18 @@ def when(value):
     return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
 
 
-def job(id, title, url, where="", posted=None, kind="", israel=False, updated=None):
+def job(id, title, url, where="", posted=None, kind="", israel=False, updated=None, about="", details=""):
+    """about: the description, when the list already has it. details: where to read it, when that is not the page of the job."""
     return {"id": str(id), "title": html.unescape(title or "").strip(), "url": url or "", "where": where or "",
-            "posted": when(posted), "updated": when(updated), "kind": kind or "", "israel": israel}
+            "posted": when(posted), "updated": when(updated), "kind": kind or "", "israel": israel, "about": about or "", "details": details}
 
 
 # ---------------------------------------------------------------- one reader per kind of job board
 # Each takes the "board" column of companies.csv and returns a list of jobs. A reader raises an error when the
 # answer does not look like a job list, so a changed website is reported instead of looking like "no jobs".
 def greenhouse(board):
-    return [job(j["id"], j["title"], j["absolute_url"], (j.get("location") or {}).get("name"), j.get("first_published"))
+    return [job(j["id"], j["title"], j["absolute_url"], (j.get("location") or {}).get("name"), j.get("first_published"),
+                details=f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{j['id']}")
             for j in get_json(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs")["jobs"]]
 
 
@@ -201,7 +203,8 @@ def lever(board):
     for j in get_json(f"https://{api}/v0/postings/{board.split(':')[-1]}?mode=json"):
         c = j.get("categories") or {}
         out.append(job(j["id"], j["text"], j["hostedUrl"], ", ".join(c.get("allLocations") or [c.get("location") or ""]),
-                       j.get("createdAt"), c.get("commitment"), j.get("country") == "IL"))
+                       j.get("createdAt"), c.get("commitment"), j.get("country") == "IL",
+                       about=(j.get("description") or "") + "".join(f"<h3>{x.get('text')}</h3>{x.get('content')}" for x in j.get("lists") or [])))
     return out
 
 
@@ -213,7 +216,7 @@ def ashby(board):
         places = [j.get("location") or ""] + [s.get("location") or "" for s in j.get("secondaryLocations") or []]
         country = ((j.get("address") or {}).get("postalAddress") or {}).get("addressCountry") or ""
         out.append(job(j["id"], j["title"], j["jobUrl"], ", ".join(filter(None, places)), j.get("publishedAt"),
-                       j.get("employmentType"), country in ("Israel", "IL")))
+                       j.get("employmentType"), country in ("Israel", "IL"), about=j.get("descriptionHtml")))
     return out
 
 
@@ -237,7 +240,8 @@ def comeet(board):
         place = j.get("location") or {}
         out.append(job(j["uid"], j["name"], j.get("url_detected_page") or j.get("url_comeet_hosted_page") or j.get("url_active_page"),
                        ", ".join(filter(None, dict.fromkeys([place.get("name"), place.get("city")]))), None,
-                       f"{j.get('employment_type') or ''} {j.get('experience_level') or ''}", place.get("country") == "IL", j.get("time_updated")))
+                       f"{j.get('employment_type') or ''} {j.get('experience_level') or ''}", place.get("country") == "IL", j.get("time_updated"),
+                       details=f"https://www.comeet.co/careers-api/2.0/company/{uid}/positions/{j['uid']}?token={token}&details=true" if ":" in board else j.get("url_comeet_hosted_page") or ""))
     return out
 
 
@@ -250,7 +254,7 @@ def smartrecruiters(board):
             place = j.get("location") or {}
             out.append(job(j["id"], j["name"], f"https://jobs.smartrecruiters.com/{board}/{j['id']}", place.get("city"),
                            j.get("releasedDate"), " ".join((j.get(k) or {}).get("label") or "" for k in ("typeOfEmployment", "experienceLevel")),
-                           (place.get("country") or "").lower() == "il"))
+                           (place.get("country") or "").lower() == "il", details=f"https://api.smartrecruiters.com/v1/companies/{board}/postings/{j['id']}"))
     return out
 
 
@@ -337,7 +341,7 @@ def workday_jobs(board, searches, newest=False):
                 age = re.search(r"(today)|(yesterday)|(\d+) days? ago", j.get("postedOn") or "", re.I)
                 days = None if not age or "+" in j["postedOn"] else 0 if age[1] else 1 if age[2] else int(age[3])
                 day = None if days is None else (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
-                out[path] = job(path, j.get("title"), f"https://{host}/{site}{path}", where, day, kind, israel)
+                out[path] = job(path, j.get("title"), f"https://{host}/{site}{path}", where, day, kind, israel, details=api + path)
             offset += 20
     return list(out.values())
 
@@ -390,7 +394,8 @@ def eightfold(board):
         page = get_json(f"https://{host}/api/pcsx/search?" + urllib.parse.urlencode(
             {"domain": domain, "query": words, "location": "Israel", "start": start, "sort_by": "timestamp"}))["data"]
         for j in page["positions"]:
-            out[j["id"]] = job(j["id"], j["name"], f"https://{host}/careers/job/{j['id']}", ", ".join(j.get("locations") or []), j.get("postedTs"))
+            out[j["id"]] = job(j["id"], j["name"], f"https://{host}/careers/job/{j['id']}", ", ".join(j.get("locations") or []), j.get("postedTs"),
+                               details=f"https://{host}/api/pcsx/position_details?position_id={j['id']}&domain={domain}&hl=en")
         return len(page["positions"]), page["count"]
     if few:
         ask("student", 0)
@@ -417,7 +422,8 @@ def oracle(board):
         for j in page["items"][0]["requisitionList"]:
             places = [j.get("PrimaryLocation") or ""] + [s.get("Name") or "" for s in j.get("secondaryLocations") or []]
             out[j["Id"]] = job(j["Id"], j["Title"], f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{j['Id']}",
-                               ", ".join(places), j.get("PostedDate"), "", j.get("PrimaryLocationCountry") == "IL")
+                               ", ".join(places), j.get("PostedDate"), "", j.get("PrimaryLocationCountry") == "IL",
+                               details=f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=%22{j['Id']}%22,siteNumber={site}")
     return list(out.values())
 
 
@@ -517,7 +523,8 @@ def elbit(host):
     jobs = get_json(f"https://{host}/cron/jobs.json")
     if not isinstance(jobs, list):
         raise ValueError("no job list")
-    return [job(j["jobId"], j["jobTitle"], f"https://{host}/job/?jid={j['jobId']}", j.get("area"), j.get("openDate"), "", True)
+    return [job(j["jobId"], j["jobTitle"], f"https://{host}/job/?jid={j['jobId']}", j.get("area"), j.get("openDate"), "", True,
+                about="<br>".join(filter(None, [j.get("description"), j.get("requirements") and "<h3>Requirements</h3>" + j["requirements"], j.get("skills")])))
             for j in jobs if str(j.get("status", 1)) == "1"]
 
 
@@ -544,7 +551,7 @@ def api(method, wait=TIMEOUT, **values):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is not set (see README)")
-    request = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", json.dumps(values).encode(), {"Content-Type": "application/json"})
+    request = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", json.dumps(values, ensure_ascii=False).encode(), {"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=wait) as answer:
             return json.load(answer)["result"]
@@ -600,19 +607,6 @@ def long_message(lines, chat=None, silent=False):
 
 def link(j):
     return f'<a href="{html.escape(j["url"], quote=True)}">{html.escape(j["title"][:200])}</a>'
-
-
-def look_up_date(j):
-    """Some lists have no dates, but the page of the job itself often does. Only used for jobs that are about to be sent."""
-    if not j["posted"] and not j["updated"]:
-        # Workday lists say only "30+ days ago"; the data behind the page of the job has the day
-        address = re.sub(r"^https://([^./]+)(\.[^/]*myworkdayjobs\.com)/([^/]+)/job/", r"https://\1\2/wday/cxs/\1/\3/job/", j["url"])
-        try:
-            found = re.search(r'\\?"(?:datePosted|postDateInGMT|postingDate|startDate)\\?"\s*:\s*\\?"(\d{4}-\d\d-\d\d[^"\\]*)', download(address))
-            j["posted"] = when(found[1]) if found else None
-        except Exception:  # an alert without a date is better than no alert
-            pass
-    return j
 
 
 def date_text(j, short=False):
