@@ -1,14 +1,12 @@
-"""Student job alerts for tech companies in Israel, sent to Telegram.
+"""Student job alerts for tech companies in Israel: reads the job boards and decides which jobs are worth an alert.
 
-    python bot.py test       send yourself a test message
     python bot.py check      read every board once and print what works (sends nothing)
-    python bot.py scan       one scan; new student jobs are sent the moment each board is read
-    python bot.py loop       scan every 5 minutes until you press Ctrl+C
+    python bot.py test       send yourself a test message
 
-Needs Python 3.9+ and nothing else: only the standard library is used.
-It reads public job pages and writes to one place, your Telegram chat. It never applies to anything.
+server.py is the program that runs all day: it scans with this file, and talks to the people who get the alerts.
+Needs Python 3.9+ and nothing else: only the standard library is used. It never applies to anything.
 
-Order of this file: settings, filter, downloading, one reader per kind of job board, Telegram, scanning.
+Order of this file: settings, filter, downloading, one reader per kind of job board, Telegram, reading all boards.
 """
 import concurrent.futures as cf
 import contextlib
@@ -35,8 +33,7 @@ except Exception:  # Windows without time zone data
     ISRAEL_TIME = timezone(timedelta(hours=2))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-COMPANIES = os.path.join(HERE, "companies.csv")
-STATE = os.environ.get("STATE_FILE") or os.path.join(HERE, "state.json")
+COMPANIES = os.environ.get("COMPANIES_FILE") or os.path.join(HERE, "companies.csv")
 
 # ---------------------------------------------------------------- settings
 SCAN_EVERY_MINUTES = 5
@@ -47,7 +44,6 @@ SHARED_SITES = {"myworkdayjobs.com": 0.25}  # many companies on one system: read
 GIVE_UP_AFTER = 8       # refusals by a shared site in one scan; the rest of its boards then wait for the next scan
 MAX_BYTES = 30_000_000
 LONGEST_DOWNLOAD = 60   # seconds for one whole answer, so that one very slow website cannot hold up the scan
-SUMMARY_HOUR = 9        # the daily "still alive" message, Israel time
 MIN_GAP_MINUTES = {"sitemap": 15, "elbit": 10, "links": 9, "eightfold": 9, "avature": 9, "weka": 9, "workday": 9}  # large files or strict sites: read less often than every scan
 USER_AGENT = "Mozilla/5.0 (compatible; student-job-bot/1.0; personal job alerts)"
 
@@ -530,41 +526,76 @@ READERS = {f.__name__: f for f in (greenhouse, lever, ashby, comeet, smartrecrui
 
 
 # ---------------------------------------------------------------- Telegram
-def telegram(text, silent=False, markup=True):
-    """Send one message. Errors never include the address, because the address contains your token."""
-    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", "")
-    if not token or not chat:
-        raise RuntimeError("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are not set (see README)")
-    body = json.dumps({"chat_id": chat, "text": text, "disable_notification": silent, "link_preview_options": {"is_disabled": True},
-                       **({"parse_mode": "HTML"} if markup else {})}).encode()
+class TelegramError(Exception):
+    def __init__(self, code, text):
+        super().__init__(f"Telegram answered {code}: {text[:200]}")
+        self.code, self.text = code, text
+
+
+class Gone(TelegramError):
+    """This person blocked the bot or deleted their account."""
+
+
+_send_lock, _next_send = threading.Lock(), [0.0]
+
+
+def api(method, wait=TIMEOUT, **values):
+    """Call Telegram once. Errors never include the address, because the address contains the token."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    if not token:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is not set (see README)")
+    request = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", json.dumps(values).encode(), {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=wait) as answer:
+            return json.load(answer)["result"]
+    except urllib.error.HTTPError as error:
+        text = error.read().decode("utf-8", "replace")
+        gone = error.code == 403 or re.search("chat not found|user is deactivated|PEER_ID_INVALID", text)
+        raise (Gone if gone else TelegramError)(error.code, text) from None
+    except (OSError, ValueError) as error:  # no connection, too slow, or not a proper answer
+        raise TelegramError(0, type(error).__name__) from None
+
+
+def telegram(text, chat=None, silent=False, buttons=None):
+    """Send one message. buttons: rows of (label, what the bot gets back when it is pressed)."""
+    values = {"chat_id": chat or os.environ.get("TELEGRAM_CHAT_ID", ""), "text": text, "parse_mode": "HTML",
+              "disable_notification": silent, "link_preview_options": {"is_disabled": True}}
+    if buttons:
+        values["reply_markup"] = keyboard(buttons)
     for attempt in range(4):
+        with _send_lock:  # Telegram allows about 30 messages a second
+            pause = _next_send[0] - time.time()
+            _next_send[0] = max(time.time(), _next_send[0]) + 0.04
+        time.sleep(max(0, pause))
         try:
-            request = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", body, {"Content-Type": "application/json"})
-            with urllib.request.urlopen(request, timeout=TIMEOUT):
-                return
-        except urllib.error.HTTPError as error:
-            answer = error.read().decode("utf-8", "replace")
-            if error.code == 400 and markup:  # never let one oddly formatted title block every later alert
-                return telegram(html.unescape(re.sub(r"<[^>]+>", "", re.sub(r'<a href="([^"]*)">', r"\1 ", text))), silent, markup=False)
-            if error.code != 429 and error.code < 500:
-                raise RuntimeError(f"Telegram refused the message ({error.code}): {answer[:200]}") from None
-            found = re.search(r'"retry_after":\s*(\d+)', answer)
+            return api("sendMessage", **values)
+        except Gone:
+            raise
+        except TelegramError as error:
+            if error.code == 400 and "parse_mode" in values:  # never let one oddly formatted title block every later alert
+                del values["parse_mode"]
+                values["text"] = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r'<a href="([^"]*)">', r"\1 ", text)))
+                continue
+            if attempt == 3 or 400 <= error.code < 500 and error.code != 429:
+                raise
+            found = re.search(r'"retry_after":\s*(\d+)', error.text)
             time.sleep(min(int(found[1]) if found else 3, 60) + 1)
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            time.sleep(3)
-    raise RuntimeError("Telegram could not be reached")
 
 
-def telegram_lines(lines, silent=False):
+def keyboard(rows):
+    return {"inline_keyboard": [[{"text": label, "callback_data": data} for label, data in row] for row in rows]}
+
+
+def long_message(lines, chat=None, silent=False):
     """Send a long list as several messages: Telegram's limit is 4096 characters."""
     chunk = ""
     for line in lines:
         if chunk and len(chunk) + len(line) > 3800:
-            telegram(chunk, silent)
+            telegram(chunk, chat, silent)
             chunk = ""
         chunk += line + "\n"
     if chunk.strip():
-        telegram(chunk, silent)
+        telegram(chunk, chat, silent)
 
 
 def link(j):
@@ -602,44 +633,30 @@ def alert(company, j, star):
     return "\n".join(lines)
 
 
-# ---------------------------------------------------------------- scanning
+# ---------------------------------------------------------------- reading all boards
 def key_of(row):
     """Name of a board in the state. Comeet boards have two address forms, so only the company number counts."""
     uid = re.search(r"(?:^|/)([0-9A-Fa-f]{2}\.[0-9A-Fa-f]{3})(?::|$)", row["board"]) if row["ats"] == "comeet" else None
     return f"{row['ats']}|{uid[1].upper() if uid else row['board']}"
 
 
-def load_companies():
-    """Rows of companies.csv that have a board. The same board listed under two names is read once."""
+def load_companies(found=None):
+    """Rows of companies.csv that have a board. The same board listed under two names is read once.
+    found: {name: (ats, board)}, boards that the server discovered by itself."""
     with open(COMPANIES, encoding="utf-8-sig", newline="") as f:
-        rows = [r for r in csv.DictReader(f) if r["ats"]]
+        rows = list(csv.DictReader(f))
+    for r in rows:
+        if not r["ats"] and r["name"] in (found or {}):
+            r["ats"], r["board"] = found[r["name"]]
+    rows = [r for r in rows if r["ats"]]
     unknown = {r["ats"] for r in rows} - set(READERS)
     if unknown:
         raise SystemExit(f"companies.csv: unknown board type {sorted(unknown)}")
     return list({key_of(r): r for r in reversed(rows)}.values())[::-1]
 
 
-def load_state():
-    try:
-        with open(STATE, encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return {"boards": {}, "seen": {}, "sent": []}
-
-
-def save_state(state):
-    old = (datetime.now(timezone.utc) - timedelta(days=90)).strftime("%Y-%m-%d")
-    for id in [k for k, d in state["seen"].items() if d < old]:  # change it in place: scan() keeps using the same dictionary
-        del state["seen"][id]
-    del state["sent"][:-300]
-    state["workday"] = dict(_plans)
-    with open(STATE + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=0, sort_keys=True)
-    os.replace(STATE + ".tmp", STATE)
-
-
 def memory_id(key, j):
-    """How a job is remembered. The saved state is public and many job numbers contain the title, so only a code is kept."""
+    """A short fixed-length name for a job. Changing how it is made would send every open job again."""
     return hashlib.sha256(f"{key}|{j['id']}".encode()).hexdigest()[:24]
 
 
@@ -649,94 +666,11 @@ def read_all(rows):
     rows = random.sample(rows, len(rows))  # if a shared site stops answering halfway, it is not always the same boards that miss out
     with cf.ThreadPoolExecutor(WORKERS) as pool, cf.ThreadPoolExecutor(PER_HOST) as slow:  # waiting for a shared site must not hold up the others
         waiting = {(slow if any(s in r["board"] for s in SHARED_SITES) else pool).submit(READERS[r["ats"]], r["board"]): r for r in rows}
-        for done in cf.as_completed(waiting):
-            try:
-                yield waiting[done], done.result(), None
-            except Exception as error:  # one broken board must never stop the others
-                yield waiting[done], [], f"{type(error).__name__}: {error}"[:150]
-
-
-def scan():
-    state, now, today = load_state(), time.time(), datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    boards, seen = state["boards"], state["seen"]
-    _plans.clear()
-    _plans.update(state.get("workday", {}))
-    rows = []
-    for r in load_companies():
-        gap = MIN_GAP_MINUTES.get(r["ats"], 0) * 60
-        if now - boards.get(key_of(r), {}).get("read", state.get("tried", {}).get(key_of(r), 0)) >= gap - 30:
-            rows.append(r)
-    first_time, failed, sent = [], [], 0
-    try:
-        for r, jobs, error in read_all(rows):
-            key = key_of(r)
-            info = boards.get(key)
-            if error:
-                failed.append(key)
-                if info:
-                    info["fails"] = info.get("fails", 0) + 1
-                    if r["ats"] in MIN_GAP_MINUTES:
-                        info["read"] = int(now)  # a site that says "too many requests" is left alone for a while too
-                else:
-                    state.setdefault("never", {})[key] = error
-                    if r["ats"] in MIN_GAP_MINUTES:
-                        state.setdefault("tried", {})[key] = int(now)
-                continue
-            state.setdefault("never", {}).pop(key, None)
-            state.setdefault("tried", {}).pop(key, None)
-            wanted = [(grade(j), j) for j in jobs if j["url"].startswith("https://")]
-            wanted = [(g, j) for g, j in wanted if g]
-            if info is None:  # first look at this company: its open jobs go into one list at the end
-                first_time.append((key, r["name"], wanted))
-                continue
-            info["fails"] = 0
-            if r["ats"] in MIN_GAP_MINUTES:
-                info["read"] = int(now)
-            told = set()  # two openings with the same title and place, published together, are one alert
-            for g, j in wanted:
-                id, same = memory_id(key, j), (j["title"], j["where"])
-                if id not in seen and same not in told:
-                    telegram(alert(r["name"], look_up_date(j), g == 2))
-                    sent += 1
-                    told.add(same)
-                    state["sent"].append(int(now))
-                    seen[id] = today
-                    save_state(state)  # at once: a run that is stopped halfway must not repeat this alert
-                seen[id] = today  # only after Telegram accepted it, so a failed message is tried again
-        if first_time:
-            found = sorted(((-g, name.lower(), name, j, memory_id(key, j)) for key, name, w in first_time for g, j in w), key=lambda x: x[:2])
-            found = [x for x in found if x[4] not in seen]  # already sent in a list that was cut off halfway
-            with cf.ThreadPoolExecutor(PER_HOST) as pool:
-                list(pool.map(look_up_date, [x[3] for x in found]))
-            head = f"📋 <b>{len(found)} student jobs already open</b> at {len(first_time)} newly added companies\n"
-            for start in range(0, len(found), 10):  # each part is remembered as soon as Telegram accepted it
-                part = found[start:start + 10]
-                telegram("\n".join([head] * (start == 0) + [f"{'⭐' if g == -2 else '▫️'} <b>{html.escape(name)}</b>: {link(j)} · {date_text(j, short=True)}" for g, _, name, j, _ in part]))
-                seen.update({id: today for *_, id in part})
-                save_state(state)
-            for key, _, w in first_time:
-                boards[key] = {"fails": 0}
-        summary(state, rows, failed)
-    finally:
-        if len(failed) < len(rows):  # if nothing answered, the internet connection is the problem: record nothing
-            save_state(state)
-    print(f"{datetime.now(ISRAEL_TIME):%H:%M:%S} read {len(rows) - len(failed)} of {len(rows)} boards in {time.time() - now:.0f}s, sent {sent}")
-
-
-def summary(state, rows, failed):
-    """Once a day: proof that the bot is alive, and which boards stopped working."""
-    local = datetime.now(ISRAEL_TIME)
-    if local.hour < SUMMARY_HOUR or state.get("summary") == local.strftime("%Y-%m-%d") or len(failed) == len(rows):
-        return
-    names = {key_of(r): r["name"] for r in load_companies()}
-    broken = sorted(names[k] for k, b in state["boards"].items() if b.get("fails", 0) >= 20 and k in names)
-    broken += sorted(names[k] for k in state.get("never", {}) if k in names)
-    day = sum(t > time.time() - 86400 for t in state["sent"])
-    lines = [f"✅ Bot is running: {len(names) - len(broken)} of {len(names)} boards working, {day} alerts in the last 24 hours."]
-    if broken:
-        lines.append(f"⚠️ Not working ({len(broken)}): " + html.escape(", ".join(broken))[:3000])
-    telegram_lines(lines, silent=True)
-    state["summary"] = local.strftime("%Y-%m-%d")
+        for done in cf.as_completed(list(waiting)):
+            row, error = waiting.pop(done), done.exception()  # pop: a small server has no room for all jobs of all boards
+            jobs = [] if error else done.result()
+            del done
+            yield row, jobs, error and f"{type(error).__name__}: {error}"[:150]  # one broken board must never stop the others
 
 
 def check():
@@ -752,8 +686,6 @@ def check():
         student += [(grade(j), r["name"], j) for j in picked]
         print(f"ok    {r['name']:<32} {r['ats']:<15} {len(jobs):>5} jobs {len(here):>4} in Israel {len(picked):>3} student")
     print(f"\n{good} boards work: {total} jobs, {israel} in Israel, {len(student)} student jobs\n")
-    if os.environ.get("GITHUB_ACTIONS"):  # the logs there are public: no job titles
-        return
     for g, name, j in sorted(student, key=lambda x: (-x[0], x[1].lower())):
         print("*" if g == 2 else " ", name, "|", j["title"], "|", j["where"], "|", j["url"])
 
@@ -779,16 +711,6 @@ def main():
         print("sent")
     elif command == "check":
         check()
-    elif command == "scan":
-        scan()
-    elif command == "loop":
-        while True:
-            started = time.time()
-            try:
-                scan()
-            except Exception as error:
-                print("scan failed:", error)
-            time.sleep(max(5, SCAN_EVERY_MINUTES * 60 - (time.time() - started)))
     else:
         print(__doc__)
 

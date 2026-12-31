@@ -5,12 +5,14 @@ Telegram. Python standard library only, nothing to install. It never applies to 
 
 | File | What it is |
 |---|---|
+| `server.py` | The program that runs all day: scans, sends, answers people, warns about usage |
+| `bot.py` | Reads the job boards and decides which jobs are worth an alert |
 | `companies.csv` | The companies. A row with an empty `ats` has no known job board yet and is skipped |
-| `save_state.sh` | Used by the GitHub workflow to remember what was already sent |
-| `bot.py` | Reads the boards, filters, sends |
-| `discover.py` | Finds the job board of companies that have none yet |
+| `discover.py` | Finds the job board of companies that have none yet. The server runs it every Saturday |
+| `not_found.txt` | Companies without a job board that could be found |
+| `install.sh` | Installs or updates the bot on a server |
 | `test_bot.py` | Checks the filter |
-| `test_scan.py` | Checks that nothing is sent twice, without sending anything |
+| `test_scan.py` | Checks scans, people, settings and warnings, without sending anything |
 
 ## 1. Telegram (3 minutes)
 1. In Telegram, message **@BotFather**, send `/newbot`, and keep the token it gives you.
@@ -30,28 +32,40 @@ Then run:
 python bot.py test       # a message should arrive
 python bot.py check      # shows which boards work; sends nothing
 python discover.py       # finds boards for the remaining companies, about 10-20 minutes
-python bot.py loop       # scans every 5 minutes until you stop it
+python server.py         # scans every 5 minutes until you stop it
 ```
 The first scan sends one list of jobs that are already open. After that, only new ones.
 
 ## 3. Run it all day
-Choose **one** of these. Running both sends everything twice.
+Any small Debian or Ubuntu server that is always on will do. Run the bot in **one place only**: two copies send everything twice.
+```
+curl -fsSLO https://raw.githubusercontent.com/roeileitner/jobnik-bot/main/install.sh
+sudo bash install.sh
+```
+It asks for the token and your chat ID, sends a test message, and starts the bot. Run the same two lines again to update.
 
-**GitHub, free, works while your computer is off**
-1. Create a **public** repository and push this folder, including the hidden `.github` folder:
-   ```
-   git init -b main && git add . && git commit -m "Job bot"
-   git remote add origin https://github.com/<you>/<repo>.git && git push -u origin main
-   ```
-   Public matters: scans this frequent would use up a private repository's free minutes.
-2. Settings > Secrets and variables > Actions: add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
-3. Actions > **scan** > Run workflow > `test`, then again with `scan`. It then runs by itself.
+- Log: `sudo journalctl -u jobnik -f`
+- Stop or start: `sudo systemctl stop jobnik`, `sudo systemctl start jobnik`
+- `/var/lib/jobnik/jobnik.db` holds people's Telegram names and numbers. Never publish it.
 
-GitHub does not promise exact times. A run can be late, sometimes by much more than 5 minutes. If the daily message stops
-coming, open Actions: GitHub switches schedules off after 60 days without activity, and one click switches them on again.
+**Free on Google Cloud:** an `e2-micro` server in `us-east1`, `us-west1` or `us-central1` with a standard disk of up to 30 GB.
+Its internet address costs about $3.65 a month.
 
-**A computer that is always on, the fastest and most punctual**
-Run `python bot.py loop` on an old laptop, a Raspberry Pi or a small cloud server.
+## 4. Other people
+Anyone can send `/start` to the bot, but gets nothing until you press **Approve** in the message you receive.
+
+| Command | What it does |
+|---|---|
+| `/jobs` | All student jobs open now |
+| `/settings` | All student jobs, or only ⭐ |
+| `/mute`, `/muted` | Stop or bring back the alerts of one company |
+| `/stop` | No more alerts, and the person's details are deleted |
+| `/users`, `/status` | Only for you: people, boards and usage |
+
+## 5. Usage warnings
+You get a message at 80%, 95% and 100% of the month's free traffic or credit, when the month is on course to pass a limit, when the
+disk is nearly full, and when the server is not the free kind. Limits: `TRAFFIC_LIMIT_GB` (200) and `CREDIT_USD` (10) in
+`/etc/jobnik.env`. The credit is an estimate for this bot only. Set a budget alert in Google Cloud for the real bill.
 
 ## Changing things
 - **Add a company:** add a line `Name,,,website.com` to `companies.csv` and run `python discover.py Name`.

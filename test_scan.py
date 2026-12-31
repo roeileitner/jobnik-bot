@@ -1,38 +1,261 @@
-"""python test_scan.py - runs whole scans with made-up boards and a made-up Telegram. Nothing is sent, no website is read."""
+"""python test_scan.py - runs the whole service with made-up boards, people and a made-up Telegram. Nothing is sent, no website is read."""
 import contextlib
 import io
+import json
 import os
 import re
 import tempfile
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime
 
 import bot
+import server
 
-sent, boards, broken = [], {}, set()
+ADMIN, DANA, OMER = 1, 2, 3
+sent, boards, broken, blocked = [], {}, set(), set()
 telegram_works = [True]
-logs = io.StringIO()  # everything the scans print
+logs = io.StringIO()  # everything the service prints
+service = None
 
 
-def fake_telegram(text, silent=False, markup=True):
+def fake_telegram(text, chat=None, silent=False, buttons=None):
+    if chat in blocked:
+        raise bot.Gone(403, "bot was blocked by the user")
     if not telegram_works[0] or (telegram_works[0] == "once" and sent):
-        raise RuntimeError("Telegram could not be reached")
-    sent.append(text)
+        raise bot.TelegramError(0, "no connection")
+    sent.append((chat, text, buttons))
 
 
 def fake_reader(board):
     if board in broken:
         raise ValueError("no job list")
-    return [bot.job(t, t, f"https://example.com/{t}", "Haifa") for t in boards[board]]
+    return [bot.job(t, t, f"https://example.com/{t}", "Haifa", posted="2026-12-10") for t in boards[board]]
 
 
-def scan():
-    """One scan. Returns the messages it sent, without the daily summary."""
+def collected(chat):
+    return [text for to, text, _ in sent if to == chat]
+
+
+def scan(chat=ADMIN):
+    """One scan. Returns what this person got."""
     sent.clear()
+    with contextlib.redirect_stdout(logs):
+        service.scan()
+    return collected(chat)
+
+
+def write(chat, text, name="Dana"):
+    """Somebody writes to the bot. Returns the answers they got."""
+    sent.clear()
+    service.answer({"message": {"chat": {"id": chat, "type": "private"}, "from": {"first_name": name}, "text": text, "date": time.time() + 1}})
+    return collected(chat)
+
+
+def press(chat, data):
+    """Somebody presses a button. Returns the answers they got; edits holds the changed messages."""
+    sent.clear()
+    edits.clear()
+    service.pressed({"id": "9", "from": {"id": chat}, "data": data, "message": {"message_id": 7}})
+    return collected(chat)
+
+
+edits = []
+
+
+def fake_api(method, **values):
+    if method == "editMessageText":
+        edits.append(values["text"])
+
+
+def start(folder):
+    global service
+    service = server.Service(server.Memory(os.path.join(folder, "jobnik.db")), ADMIN)
+
+
+def companies(*names):
+    with open(bot.COMPANIES, "w", encoding="utf-8") as f:
+        f.write("name,ats,board,site\n" + "".join(f"{n},fake,{n},\n" for n in names))
+
+
+def test_scans(folder):
+    boards.update(A=["Software Student 1", "Accountant"], B=[f"Data Student {n}" for n in range(25)])
+    companies("A")
+    first = scan()
+    assert len(first) == 1 and "Software Student 1" in first[0] and "Accountant" not in first[0]
+    assert scan() == [], "nothing new: nothing sent"
+
+    boards["A"].append("Software Student 2")
+    telegram_works[0] = False
+    assert scan() == [], "Telegram is down"
+    telegram_works[0] = True
+    new = scan()
+    assert len(new) == 1 and "Software Student 2" in new[0], "sent once Telegram is back"
+    assert scan() == [], "and only once"
+
+    boards["A"] += ["Python Intern", "Python Intern"]
+    assert len(scan()) == 1, "the same title twice at once is one alert"
+    boards["A"].pop()
+    broken.add("A")
+    companies("A", "B")
+    boards["B"], many = ["Data Student 99"], boards["B"]
+    scan()
+    broken.clear()
+    assert scan() == [], "a board that comes back does not repeat its jobs"
+    boards["A"].remove("Software Student 1")
+    scan()
+    boards["A"].append("Software Student 1")
+    assert scan() == [], "a job that disappears and returns is not repeated"
+    boards["A"] += [f"C++ Student {n}" for n in range(3)]
+    assert len(scan()) == 3 and scan() == [], "several new jobs at once: each one sent, each one remembered"
+
+    boards["B"] += many  # 25 jobs need three messages; Telegram fails after the first one
+    telegram_works[0] = "once"
+    part = scan()
+    telegram_works[0] = True
+    start(folder)  # and then the server is restarted
+    text = "\n".join(part + scan())
+    assert len(part) == 1 and all(text.count(f">Data Student {n}<") == 1 for n in range(25)), "a list cut off halfway continues"
+    assert scan() == [], "and is not repeated"
+
+    broken.update("AB")
     try:
+        scan()
+        raise AssertionError("no board answered: that is our connection")
+    except ConnectionError:
+        assert service.memory.run("SELECT MAX(fails) FROM boards")[0][0] == 0, "and the boards are not blamed"
+    broken.clear()
+
+
+def test_people():
+    everything = len(service.open_jobs())
+    for text in ("/jobs", "/users", "/status", "/mute A", "hello", "/settings"):
+        assert write(DANA, text) == [] and not sent, "strangers get nothing"
+    assert "approve you first" in write(DANA, "/start")[0]
+    assert "Dana" in collected(ADMIN)[0] and [t for to, t, b in sent if b][0], "the admin is asked"
+    assert "still waiting" in write(DANA, "/start")[0] and not collected(ADMIN), "and asked once"
+    press(DANA, f"yes:{DANA}")
+    assert not sent and not edits, "nobody can approve themselves"
+    boards["A"].append("Embedded Student")
+    assert len(scan()) == 1 and not collected(DANA), "no alerts before the approval"
+
+    welcome = "\n".join(press(ADMIN, f"yes:{DANA}"))
+    assert "Dana" in edits[0] and not welcome
+    got = "\n".join(collected(DANA))
+    assert "You're in" in got and got.count("<a href") == everything + 1, "a new person gets every open job"
+    press(ADMIN, f"yes:{DANA}")
+    assert "<a href" not in "\n".join(collected(DANA)), "but only once"
+    for data in (f"no:{ADMIN}", f"remove:{ADMIN}"):
+        press(ADMIN, data)
+    assert service.memory.run("SELECT status FROM users WHERE chat = ?", ADMIN)[0][0] == "active", "the admin cannot remove themselves"
+    press(DANA, f"remove:{ADMIN}")
+    assert not edits and write(DANA, "/users") == write(DANA, "hello") and "Only for you" not in write(DANA, "/start")[0], "no admin rights for others"
+
+    boards["A"].append("Firmware Student")
+    assert len(scan()) == 1 and len(collected(DANA)) == 1, "everybody gets a new job"
+    assert scan() == [] and not collected(DANA)
+
+    press(DANA, "stars:1")
+    title = "Engineering Student"  # not clearly software
+    boards["A"].append(title)
+    assert bot.grade(bot.job(1, title, "", "Haifa")) == 1
+    assert len(scan()) == 1 and not collected(DANA), "only stars for Dana, everything for the admin"
+    press(DANA, "stars:0")
+    assert scan() == [] and not collected(DANA), "a changed setting does not send old jobs"
+    assert title in write(DANA, "/jobs")[0], "but the list has them"
+
+    choice = "Which company" in write(DANA, "/mute b")[0] and sent[0][2][0][0][1]
+    press(DANA, choice)
+    boards["B"].append("Backend Student")
+    assert len(scan()) == 1 and not collected(DANA), "muted for Dana only"
+    assert "Data Student" not in write(DANA, "/jobs")[0]
+    assert "Muted companies" in write(DANA, "/muted")[0]
+    press(DANA, sent[0][2][0][0][1])
+    assert "Data Student" in write(DANA, "/jobs")[0]
+    assert "don't follow" in write(DANA, "/mute <b>nobody")[0] and "<b>nobody" not in sent[0][1], "what people write is not used as formatting"
+
+    boards["A"].append("Kernel Student")
+    blocked.add(DANA)
+    assert len(scan()) == 1, "somebody who blocked the bot does not stop the others"
+    blocked.clear()
+    for table in ("users", "muted", "handled"):
+        assert not service.memory.run(f"SELECT 1 FROM {table} WHERE chat = ?", DANA), "and is forgotten"
+
+    write(OMER, "/start", "Omer <b>")
+    assert "Omer &lt;b&gt;" in collected(ADMIN)[0]
+    write(OMER, "/stop")
+    press(ADMIN, f"yes:{OMER}")
+    assert not collected(OMER) and "not on the list" in edits[0], "approving somebody who left does nothing"
+    write(OMER, "/start", "Omer")
+    press(ADMIN, f"no:{OMER}")
+    assert write(OMER, "/start", "Omer") == [] and not sent, "declined: no answer, and the admin is not asked again"
+    press(ADMIN, f"yes:{OMER}")
+    assert collected(OMER), "a decline can be taken back"
+    assert "deleted" in write(OMER, "/stop")[0] and not service.memory.run("SELECT 1 FROM users WHERE chat = ?", OMER)
+
+    telegram_works[0] = False
+    with contextlib.suppress(bot.TelegramError), contextlib.redirect_stdout(logs):
+        write(OMER, "/start", "Omer")
+    telegram_works[0] = True
+    assert "approve you first" in write(OMER, "/start", "Omer")[0], "a request that never reached the admin is not lost"
+    for n in range(100, 100 + server.MAX_WAITING):
+        write(n, "/start", "Flood")
+    assert "Too many" in write(999, "/start")[0] and not collected(ADMIN)
+    assert "Omer" not in logs.getvalue() and not re.search("student|intern|example\\.com", logs.getvalue(), re.I), "no names or jobs in the log"
+
+
+def test_import():
+    folder = tempfile.mkdtemp()
+    memory = server.Memory(os.path.join(folder, "jobnik.db"))
+    old = [bot.job(t, t, "") for t in boards["A"] if "Student" in t][:-1]
+    with open(os.path.join(folder, "state.json"), "w") as f:
+        json.dump({"seen": {bot.memory_id("fake|A", j): server.today() for j in old}, "boards": {"fake|A": {}}, "summary": "2026-12-31"}, f)
+    with contextlib.redirect_stdout(logs):
+        server.take_over(memory, "1", os.path.join(folder, "state.json"))
+    companies("A")
+    start(folder)
+    got = scan()
+    text = "\n".join(got)
+    assert "Kernel Student" in text and not any(f">{j['title']}<" in text for j in old), "only what GitHub had not sent"
+
+
+def test_usage():
+    day = lambda d, h=0: datetime(2027, 1, d, h, tzinfo=server.BILLING_TIME)
+    counter = [0]
+    server.sent_bytes = lambda: counter[0]
+    server.google_says = lambda what: {"machine-type": "e2-micro", "zone": "us-east1-b"}[what]
+    warned = lambda usage: [name for name, _ in server.usage_warnings({**usage, "disk": 0.1})]
+    usage = server.measure(None, day(1))
+    counter[0] = 5 * server.GB
+    usage = server.measure(usage, day(20))
+    assert usage["sent"] == 5 * server.GB and warned(usage) == [], "normal use: silence"
+    counter[0] = server.GB  # restarted: the counter begins again
+    usage = server.measure(usage, day(21))
+    assert usage["sent"] == 6 * server.GB
+    assert warned({**usage, "sent": 170 * server.GB}) == ["traffic 80"] and warned({**usage, "sent": 201 * server.GB}) == ["traffic 100", "credit course"]
+    assert warned({**usage, "sent": 150 * server.GB}) == ["traffic course"], "150 GB after 20 days is too fast"
+    assert warned({**usage, "machine": "e2-medium"}) == ["machine"] and warned({**usage, "zone": "me-west1-a"}) == ["machine"]
+    assert "credit 100" in warned({**usage, "sent": 400 * server.GB})
+    assert [n for n, _ in server.usage_warnings({**usage, "disk": 0.9})] == ["disk"]
+    assert abs(server.cost(0, 730) - 3.65) < 0.01
+    february = server.measure({**usage, "warned": ["traffic 80"]}, datetime(2027, 2, 1, 0, 5, tzinfo=server.BILLING_TIME))
+    assert february["sent"] == 0 and february["warned"] == [], "a new month starts from zero"
+
+    sent.clear()
+    real, server.measure = server.measure, lambda usage: usage
+    try:
+        service.memory.put("usage", {**usage, "sent": 170 * server.GB, "disk": 0.1})
+        telegram_works[0] = False
         with contextlib.redirect_stdout(logs):
-            bot.scan()
-    except RuntimeError as error:
-        print("  (expected)", error)
-    return [m for m in sent if "Bot is running" not in m]
+            service.watch_usage()
+        telegram_works[0] = True
+        service.watch_usage()
+        service.watch_usage()
+        assert len(sent) == 1 and "Close to the monthly limit" in sent[0][1], "a warning is sent once, and not lost when Telegram is down"
+        assert "GB sent" in "\n".join(service.status())
+    finally:
+        server.measure = real
 
 
 def test_workday():
@@ -69,63 +292,9 @@ def test_workday():
         bot._plans.clear()
 
 
-def main():
-    test_workday()
-    folder = tempfile.mkdtemp()
-    bot.STATE, bot.COMPANIES = os.path.join(folder, "state.json"), os.path.join(folder, "companies.csv")
-    bot.telegram = fake_telegram
-    bot.READERS["fake"] = fake_reader
-
-    def companies(*names):
-        with open(bot.COMPANIES, "w", encoding="utf-8") as f:
-            f.write("name,ats,board,site\n" + "".join(f"{n},fake,{n},\n" for n in names))
-    boards.update(A=["Software Student 1", "Accountant"], B=[f"Data Student {n}" for n in range(25)])
-
-    companies("A")
-    first = scan()
-    assert len(first) == 1 and "Software Student 1" in first[0] and "Accountant" not in first[0], "first look: one list"
-    assert scan() == [], "nothing new: nothing sent"
-
-    boards["A"].append("Software Student 2")
-    telegram_works[0] = False
-    assert scan() == [], "Telegram is down"
-    telegram_works[0] = True
-    new = scan()
-    assert len(new) == 1 and "Software Student 2" in new[0], "sent once Telegram is back"
-    assert scan() == [], "and only once"
-
-    boards["A"] += ["Python Intern", "Python Intern"]
-    assert len(scan()) == 1, "the same title twice at once is one alert"
-    boards["A"].pop()
-
-    broken.add("A")
-    assert scan() == [], "a broken board sends nothing"
-    broken.clear()
-    assert scan() == [], "a board that comes back does not repeat its jobs"
-
-    boards["A"].remove("Software Student 1")
-    scan()
-    boards["A"].append("Software Student 1")
-    assert scan() == [], "a job that disappears and returns is not repeated"
-
-    boards["A"] += [f"C++ Student {n}" for n in range(3)]
-    assert len(scan()) == 3 and scan() == [], "several new jobs at once: each one sent, each one remembered"
-
-    companies("A", "B")  # 25 jobs need three messages; Telegram fails after the first one
-    telegram_works[0] = "once"
-    part = scan()
-    telegram_works[0] = True
-    rest = scan()
-    text = "\n".join(part + rest)
-    assert len(part) == 1 and all(text.count(f">Data Student {n}<") == 1 for n in range(25)), "a list cut off halfway continues"
-    assert scan() == [], "and is not repeated"
-
+def test_readers():
     same = [{"ats": "comeet", "board": b} for b in ("cyera/17.008", "17.008:7182A9")]
     assert bot.key_of(same[0]) == bot.key_of(same[1]), "both address forms of a Comeet board are one board"
-    with open(bot.STATE, encoding="utf-8") as f:
-        public = logs.getvalue() + f.read()  # on GitHub everybody can read the logs and the saved state
-    assert "sent 1" in public and '"seen"' in public and not re.search("student|intern|example\\.com", public, re.I), "no job titles in public"
-
     day = bot.when("2026-12-10")
     assert bot.date_text(bot.job(1, "x", "", posted="2026-12-10")) == "Posted 10 Dec 2026"
     assert bot.date_text(bot.job(1, "x", "", updated="2020-12-10"), short=True) == "updated 10 Dec 2020", "an update is not called a posting date"
@@ -154,7 +323,55 @@ def main():
         bot.download = real
     assert found == {"links": [("C++ Student", True), ("Data Student", False)], "avature": [("Software Student", True), ("QA Student", False)],
                      "taleo": [("R&D Student (QA)", True), ("Student", False)], "weka": [("R&D Student", True)]}, found
-    print("all scans behave")
+
+
+def test_telegram():
+    """The real sending code, with made-up answers from Telegram."""
+    answers, asked, waits = [], [], []
+
+    def urlopen(request, timeout):
+        asked.append(json.loads(request.data))
+        code, text = answers.pop(0)
+        if code != 200:
+            raise urllib.error.HTTPError(request.full_url, code, "", {}, io.BytesIO(text.encode()))
+        return io.BytesIO(b'{"ok": true, "result": {}}')
+
+    def result(*planned):
+        answers[:], asked[:] = planned, []
+        try:
+            bot.telegram('⭐ <b>A &amp; B</b> <a href="https://x/1">Job</a>', 5, buttons=[[("Yes", "yes:5")]])
+            return "sent"
+        except bot.TelegramError as error:
+            assert "SECRET" not in str(error) + repr(error), "the token never appears in an error"
+            return type(error).__name__
+    real, os.environ["TELEGRAM_BOT_TOKEN"] = (urllib.request.urlopen, time.sleep), "SECRET"
+    urllib.request.urlopen, time.sleep = urlopen, waits.append
+    try:
+        assert result((200, "")) == "sent" and asked[0]["chat_id"] == 5 and asked[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "yes:5"
+        assert result((429, '{"parameters": {"retry_after": 7}}'), (200, "")) == "sent" and 8 in waits, "waits as long as Telegram asks"
+        assert result((400, "can't parse entities"), (200, "")) == "sent" and asked[1]["text"] == "⭐ A & B https://x/1 Job"
+        assert result((403, "bot was blocked by the user")) == "Gone" and result((400, "Bad Request: chat not found")) == "Gone"
+        assert result((401, "Unauthorized")) == "TelegramError" and len(asked) == 1, "a wrong token is not tried again"
+        assert result(*[(502, "")] * 4) == "TelegramError" and len(asked) == 4
+    finally:
+        urllib.request.urlopen, time.sleep = real
+        del os.environ["TELEGRAM_BOT_TOKEN"]
+
+
+def main():
+    test_telegram()
+    folder = tempfile.mkdtemp()
+    bot.COMPANIES, server.DATA = os.path.join(folder, "companies.csv"), folder
+    bot.telegram, bot.api = fake_telegram, fake_api
+    bot.READERS["fake"] = fake_reader
+    start(folder)
+    test_scans(folder)
+    test_people()
+    test_import()
+    test_usage()
+    test_workday()
+    test_readers()
+    print("everything behaves")
 
 
 if __name__ == "__main__":

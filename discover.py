@@ -23,7 +23,7 @@ import bot
 bot.TIMEOUT = 10
 bot.LONGEST_DOWNLOAD = 20
 PATIENCE = 90  # seconds for the website of one company
-NOT_FOUND = os.path.join(bot.HERE, "not_found.txt")
+NOT_FOUND = os.environ.get("NOT_FOUND_FILE") or os.path.join(bot.HERE, "not_found.txt")
 PATTERNS = [
     ("greenhouse", r"(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io/(?:embed/job_board(?:/js)?\?for=)?([\w-]+)"),
     ("greenhouse", r"boards-api\.greenhouse\.io/v1/boards/([\w-]+)"),
@@ -128,7 +128,7 @@ def main():
     todo = [r for r in rows if not r["ats"] and r["name"] and (not only or r["name"].lower() in only)]
     print(f"looking for {len(todo)} companies")
     missing = []
-    with cf.ThreadPoolExecutor(32) as pool:
+    with cf.ThreadPoolExecutor(int(os.environ.get("SEARCH_WORKERS") or 32)) as pool:
         waiting = {pool.submit(find, r): r for r in todo}
         for n, done in enumerate(cf.as_completed(waiting), 1):
             r = waiting[done]
