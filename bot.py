@@ -44,7 +44,7 @@ SHARED_SITES = {"myworkdayjobs.com": 0.25}  # many companies on one system: read
 GIVE_UP_AFTER = 8       # refusals by a shared site in one scan; the rest of its boards then wait for the next scan
 MAX_BYTES = 30_000_000
 LONGEST_DOWNLOAD = 60   # seconds for one whole answer, so that one very slow website cannot hold up the scan
-MIN_GAP_MINUTES = {"sitemap": 15, "elbit": 10, "links": 9, "eightfold": 9, "avature": 9, "weka": 9, "workday": 9}  # large files or strict sites: read less often than every scan
+MIN_GAP_MINUTES = {"sitemap": 15, "elbit": 10, "links": 9, "eightfold": 9, "avature": 9, "weka": 9, "workday": 9, "phenom": 9, "feed": 15}  # large files or strict sites: read less often than every scan
 USER_AGENT = "Mozilla/5.0 (compatible; student-job-bot/1.0; personal job alerts)"
 
 # ---------------------------------------------------------------- filter: which jobs are sent
@@ -118,6 +118,10 @@ def wait_turn(host):
     yield
 
 
+class BotCheck(Exception):
+    """The site asks visitors to prove that they are human. That is a no: such a board is asked again only once a day."""
+
+
 def download(url, body=None, headers=None):
     """GET (or POST when there is a body) one address and return its text. One retry for a passing fault."""
     host = urllib.parse.urlsplit(url).netloc
@@ -145,6 +149,8 @@ def download(url, body=None, headers=None):
                     raw = gzip.decompress(raw)
                 return raw.decode(answer.headers.get_content_charset() or "utf-8", "replace")
         except urllib.error.HTTPError as error:
+            if error.headers.get("Cf-Mitigated") == "challenge":
+                raise BotCheck("the site only lets humans in") from None
             if error.code == 429 and host in SHARED_SITES:  # everybody waits, not only this board
                 pause = error.headers.get("Retry-After") or ""
                 with _hosts_lock:
@@ -386,7 +392,8 @@ def apple(place):
 
 
 def eightfold(board):
-    """host/domain, or host/domain/student for a large site: Microsoft refuses many quick requests, so ask it only for student jobs."""
+    """host/domain, or for a large site host/domain/newest: the newest jobs and those found by the words student and intern.
+    host/domain/student leaves out the newest jobs too, because Microsoft refuses many quick requests."""
     host, domain, *few = board.split("/")
     out = {}
 
@@ -397,6 +404,11 @@ def eightfold(board):
             out[j["id"]] = job(j["id"], j["name"], f"https://{host}/careers/job/{j['id']}", ", ".join(j.get("locations") or []), j.get("postedTs"),
                                details=f"https://{host}/api/pcsx/position_details?position_id={j['id']}&domain={domain}&hl=en")
         return len(page["positions"]), page["count"]
+    if few == ["newest"]:  # the list is sorted by date, so a new job is always on the first pages
+        for words, start in (("", 0), ("", 10), ("student", 0), ("intern", 0)):
+            ask(words, start)
+            time.sleep(1)
+        return list(out.values())
     if few:
         ask("student", 0)
         time.sleep(3)
@@ -410,6 +422,39 @@ def eightfold(board):
             break
         got += more
     return list(out.values())
+
+
+def phenom(address):
+    """Career sites made by Phenom: the result page carries its jobs as data, ten at a time."""
+    out, start, total = {}, 0, 1
+    while start < min(total, 150):
+        page = download(f"https://{address}/search-results?keywords=israel&from={start}")
+        data = re.search(r"phApp\.ddo\s*=\s*", page)
+        if not data:
+            raise ValueError("no job list on the page")
+        found = json.JSONDecoder().raw_decode(page, data.end())[0]["eagerLoadRefineSearch"]
+        for j in found["data"]["jobs"]:
+            out[j["jobId"]] = job(j["jobId"], j["title"], f"https://{address}/job/{urllib.parse.quote(j['jobSeqNo'])}", j.get("location") or j.get("cityStateCountry"),
+                                  (j.get("postedDate") or "")[:10], j.get("type"), j.get("country") == "Israel")
+        total, start = found.get("totalHits") or 0, start + 10
+        time.sleep(0.5 if start < total else 0)
+    return list(out.values())
+
+
+def feed(host):
+    """Career sites that publish all their jobs as one XML file, with the descriptions."""
+    page = download(f"https://{host}/en/jobs/xml/?rss=true")
+    jobs = re.findall(r"(?s)<job>(.*?)</job>", page)
+    if not jobs:
+        raise ValueError("no jobs in the feed")
+    out = []
+    for text in jobs:
+        value = lambda tag: (re.search(rf"(?s)<{tag}>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</{tag}>", text) or ["", ""])[1].strip()
+        if value("country") == "Israel":  # the others only cost memory
+            day = re.search(r"\d+ \w{3} \d{4}", value("date"))
+            out.append(job(value("requisitionid") or value("url"), value("title"), value("url"), value("city"),
+                           day and datetime.strptime(day[0], "%d %b %Y").strftime("%Y-%m-%d"), "", True, about=value("description")))
+    return out
 
 
 def oracle(board):
@@ -533,7 +578,7 @@ def elbit(host):
             for j in jobs if str(j.get("status", 1)) == "1"]
 
 
-READERS = {f.__name__: f for f in (greenhouse, lever, ashby, comeet, smartrecruiters, workable, recruitee, workday, amazon,
+READERS = {f.__name__: f for f in (phenom, feed, greenhouse, lever, ashby, comeet, smartrecruiters, workable, recruitee, workday, amazon,
                                    google, apple, eightfold, oracle, ibm, sitemap, links, varonis, weka, avature, taleo, elbit)}
 
 

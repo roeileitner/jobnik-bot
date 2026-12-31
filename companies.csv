@@ -5,7 +5,7 @@ name,ats,board,site
 8fig,comeet,08.004:804301820104824281440201008402004020,
 A.S HR Services,comeet,79.004:974422C04BA038B897438B897455145514,as_hrservices.com
 A.Security,comeet,a_security/EA.007,
-Abbott,workday,abbott.wd5.myworkdayjobs.com/abbott/abbottcareers,
+Abbott,phenom,www.jobs.abbott/us/en,
 Above Security,comeet,abovesecurity/FA.00D,
 Abra IT,comeet,12.003:21384C109806394262131098213426,abra-it.com
 Abra R&D,comeet,15.007:517197323A1A2E1973A2E145CA2E0A2E,abra-rd.com
@@ -36,7 +36,7 @@ Apiiro,greenhouse,apiiro,apiiro.com
 Appcharge,comeet,9A.00B:A9B4A3D35074A3D3507A9B2A6CA9BA9BA9B,appcharge.com
 Appdome,comeet,E6.005:6E5295EDCA304314AF03043295E1B942279,
 Apple,apple,israel-ISR,apple.com
-Applied Materials,workday,amat.wd1.myworkdayjobs.com/amat/External,appliedmaterials.com
+Applied Materials,eightfold,careers.appliedmaterials.com/appliedmaterials.com/newest,appliedmaterials.com
 Applift,comeet,39.00A:93A375C530A530A49D049D02E22024E824E8,applift.com
 Applitools,recruitee,applitools,
 AppsFlyer,greenhouse,appsflyer,appsflyer.com
@@ -59,7 +59,7 @@ AU10TIX,comeet,3A.00C:A3C47A428F003D6847A40147847A41478,
 AudioCodes,comeet,85.004:5841B942C2058431A4108C269C108C0108C,audiocodes.com
 Augury,greenhouse,augury,
 Autobrains,comeet,autobrains/57.004,
-Autodesk,workday,autodesk.wd1.myworkdayjobs.com/autodesk/Ext,autodesk.com
+Autodesk,eightfold,jobs.autodesk.com/autodesk.com,autodesk.com
 Avon AI,greenhouse,avonai,
 Axonius,greenhouse,axonius,axonius.com
 Backslash Security,comeet,98.004:89433783C0C22503378337889419BC33782AE4,backslash.security
@@ -99,9 +99,9 @@ Chamelio,ashby,chamelio,
 Check Point,smartrecruiters,CheckPointSoftwareTechnologies2,checkpoint.com
 Checkmarx,comeet,C0.008:C8320190002581902584B0708,checkmarx.com
 CHEQ,comeet,65.005:5651AF92B280102F565565205E1594205E,
-Cisco,workday,cisco.wd5.myworkdayjobs.com/cisco/Cisco_Careers,cisco.com
+Cisco,phenom,careers.cisco.com/global/en,cisco.com
 Citadel Cyber Security,greenhouse,citadelcybersecurity,
-Citi,workday,citi.wd5.myworkdayjobs.com/citi/2,citi.com
+Citi,eightfold,citi.eightfold.ai/citi.com,citi.com
 Claroty,comeet,F2.004:2F4EC42F42F45E814AC1A945E814AC5E8,claroty.com
 Classiq,comeet,F7.008:7F82FD01FE03FC037C87F87F82FD017E847B8,classiq.io
 ClickHouse,ashby,clickhouse,clickhouse.com
@@ -156,7 +156,7 @@ DriveNets,comeet,72.006:2769D81626762C4E762762C4EC4E1626,drivenets.com
 Duda,greenhouse,duda,
 Earnix,comeet,93.00B:39B1207AD1AD1736736120739B193D736,earnix.com
 EasySend,comeet,D5.009:5D91D3D34A134A134A12EC85D9118B1764118B,
-eBay,workday,ebay.wd5.myworkdayjobs.com/ebay/apply,ebay.com
+eBay,phenom,jobs.ebayinc.com/us/en,ebay.com
 Ebury,greenhouse,ebury,ebury.com
 Echo,ashby,echo.ai,echo.ai
 Edwards Lifesciences,workday,edwards.wd5.myworkdayjobs.com/edwards/EdwardsCareers,
@@ -190,8 +190,8 @@ FrontStory,comeet,FrontStory/04.008,
 Fullpath,comeet,54.002:452159A159A8A4CF61E3E229019EC26E21148,fullpath.com
 Fundamental,ashby,fundamental,
 Gambit Security,comeet,BA.00E:ABE4B3240742AF82AF860AE060AE2AF860AE,gambit.security
-GE HealthCare,workday,gehc.wd5.myworkdayjobs.com/gehc/GEHC_ExternalSite,gehealthcare.com
-General Motors Israel,workday,generalmotors.wd5.myworkdayjobs.com/generalmotors/Careers_GM,
+GE HealthCare,phenom,careers.gehealthcare.com/global/en,gehealthcare.com
+General Motors Israel,feed,search-careers.gm.com,
 Genesys,workday,genesys.wd1.myworkdayjobs.com/genesys/Genesys,
 Genpact,comeet,B9.008:9B8440813709B84DC01D283A501D2826E026E0,genpact.com
 GeoEdge,comeet,82.00A:28AA2816DAF3C11C600A28A281450,geoedge.com
@@ -212,14 +212,14 @@ Harmony,ashby,harmony,harmony.io
 Helfy,comeet,3A.008:A38478828E001EA8A381EA8033183D50,helfy.co
 Hello Heart,greenhouse,helloheart,
 Hemispheric,greenhouse,hemispheric,
-Hewlett Packard Enterprise,workday,hpe.wd5.myworkdayjobs.com/hpe/Jobsathpe,hpe.com
+Hewlett Packard Enterprise,phenom,careers.hpe.com/us/en,hpe.com
 HiBob,links,https://www.hibob.com/careers/  careers\.hibob\.com/jobs/.,hibob.com
 Hiveware,comeet,CA.00E:ACE4BA240D43606613E36065670ACE206A613E,
 HoneyBook,ashby,honeybook,
 Honeycomb Insurance,greenhouse,honeycombinsurance,
 Honeywell,oracle,ibqbjb.fa.ocs.oraclecloud.com/Honeywell,
 Houzz,lever,houzz,
-HP,workday,hp.wd5.myworkdayjobs.com/hp/ExternalCareerSite,hp.com
+HP,eightfold,apply.hp.com/hp.com,hp.com
 Hub Security,comeet,07.00F:70F2A5A152D70F70F316903F8770F3169,hubsecurity.com
 HUMAN Security,ashby,human,humansecurity.com
 Hunters,comeet,67.007:7672C6A163533D11D9C429F33D10250333D1,hunters.security
@@ -252,7 +252,7 @@ Jabil,workday,jabil.wd5.myworkdayjobs.com/jabil/Jabil_Careers,
 Jamf,greenhouse,jamf,
 Jeen.ai,comeet,DA.008:AD84BE841104BE8AD856C02B6015B04BE84BE8,jeen.ai
 JFrog,greenhouse,jfrog,jfrog.com
-Johnson & Johnson,workday,jj.wd5.myworkdayjobs.com/jj/JJ,
+Johnson & Johnson,feed,www.careers.jnj.com,
 justt,comeet,36.001:6312526631018C41EF518C431883188C62,
 K Health,greenhouse,khealthcareers,
 Kaltura,comeet,E2.00D:2EDEA12ED017688C7147B1A555DA2ED,kaltura.com
@@ -283,7 +283,7 @@ Madlan,comeet,33.00F:33F103B33F19F81D37CFC1D3716B916B9CFC,
 Magal Solutions,comeet,magalsolutions/7A.005,
 Majestic Labs,comeet,majesticlabs/AA.004,majesticlabs.com
 Marvell,workday,marvell.wd1.myworkdayjobs.com/marvell/MarvellCareers,marvell.com
-Mastercard,workday,mastercard.wd1.myworkdayjobs.com/mastercard/CorporateCareers,mastercard.com
+Mastercard,phenom,careers.mastercard.com/us/en,mastercard.com
 Matia,ashby,matia,matia.com
 Mayven,comeet,0B.002:B024D0E4D0EB02631221062106370A5810370A,mayven.co.il
 MazeBolt,comeet,A7.00C:7AC2E081EB0F581EB07AC35B435B47AC35B4,
@@ -295,7 +295,7 @@ Melio,ashby,Melio-payments,melio.com
 Mend.io,ashby,mend-io,mend.io
 Mentee Robotics,comeet,mentee_robotics/6A.002,
 Metropolis Technologies,greenhouse,metropolis,
-Micron,workday,micron.wd1.myworkdayjobs.com/micron/External,
+Micron,eightfold,careers.micron.com/micron.com,
 Microsoft,eightfold,apply.careers.microsoft.com/microsoft.com/student,microsoft.com
 Mine,comeet,39.003:933373252CB4998499824CC2DFF01B990,saymine.com
 Minimus,comeet,19.00B:91B36A251F31B5148D81B513FBD51F301B51,minimus.io
@@ -310,7 +310,7 @@ Moon Active,ashby,moonactive,moonactive.com
 Morphisec,comeet,65.00C:56C1B1C2B600208825F42B601B1C0AD8,morphisec.com
 Motorola Solutions,workday,motorolasolutions.wd5.myworkdayjobs.com/motorolasolutions/Careers,motorolasolutions.com
 mPrest,comeet,38.005:835313E290939730106A313E0189F2909,mprest.com
-MSD Israel,workday,msd.wd5.myworkdayjobs.com/msd/SearchJobs,
+MSD Israel,phenom,jobs.msd.com/gb/en,
 MyHeritage,greenhouse,myheritage,
 myTeam,workable,myteam,myteam.com
 Nagomi Security,comeet,89.00B:98B42CD98B98B4C5855E3262C262C262C3942,nagomisecurity.com
@@ -336,7 +336,7 @@ Nova,comeet,A5.007:5A71C4332DFB4E10F532DFB4E32DF0B4E,novami.com
 Novee Security,comeet,AA.008:AA84A983FF0002AA01FF8155035483FF0,novee.security
 nSure.ai,comeet,A7.007:7A72DEA1E9CF4E03591F4E7A77A744DF,
 Nuvei,workable,nuvei,nuvei.com
-NVIDIA,workday,nvidia.wd5.myworkdayjobs.com/nvidia/NVIDIAExternalCareerSite,nvidia.com
+NVIDIA,eightfold,jobs.nvidia.com/nvidia.com/newest,nvidia.com
 NXP,workday,nxp.myworkdayjobs.com/nxp/careers,
 Nym Health,comeet,46.005:645259E645C8A32281F59259E1F596453228,
 Oasis Security,greenhouse,oasissecurity,oasis.security
@@ -361,7 +361,7 @@ Overwolf,comeet,overwolf/B1.001,
 OX Security,comeet,F8.006:8F635C447B035C42CCE2CCE23D83EBA35C48F6,ox.security
 Pagaya,greenhouse,pagayais,pagaya.com
 Palantir,lever,palantir,palantir.com
-Palo Alto Networks,workday,paloaltonetworks.wd5.myworkdayjobs.com/paloaltonetworks/panwexternalcareers,paloaltonetworks.com
+Palo Alto Networks,sitemap,jobs.paloaltonetworks.com,paloaltonetworks.com
 Pango,comeet,59.002:952413E0254895295253E295237EC53E2,pango.com
 Panorays,comeet,97.00D:79D2DAE1E7479D1E742DAE3CE802DAE1E74,panorays.com
 Papaya Gaming,comeet,papayagaming/46.00B,
@@ -370,14 +370,14 @@ Paragon,comeet,76.006:67626C46762D3A33B02D3A204E26C4676676,paragon.com
 Parallel Wireless,lever,parallelwireless,
 Partnerize,greenhouse,partnerize,
 Payoneer,greenhouse,payoneer,payoneer.com
-PayPal Israel,workday,paypal.wd1.myworkdayjobs.com/paypal/jobs,
+PayPal Israel,eightfold,paypal.eightfold.ai/paypal.com,
 Pazu Games,comeet,pazu/67.001,
 Pearson,oracle,hccz.fa.em3.oraclecloud.com/CX_2,
 Pendo,greenhouse,pendo,
 Penlink,comeet,penlink/E5.002,
 Pentera,comeet,C5.00D:5CD1D013435289B343501D012E682E68289B,pentera.io
 Personetics,comeet,83.00A:38A11B2A9E018C60153C714A9E38A,personetics.com
-Philips Israel,workday,philips.wd3.myworkdayjobs.com/philips/jobs-and-careers,
+Philips Israel,phenom,www.careers.philips.com/global/en,
 Pi Security,ashby,pi-security,pisecurity.com
 Pinterest,greenhouse,pinterest,
 Placer.ai,greenhouse,placerlabs,
@@ -480,9 +480,9 @@ Tenable,greenhouse,tenableinc,tenable.com
 Tenzai,comeet,1B.002:B124D7E4D7E213663A2B122136375A375A375A,tenzai.com
 Terra Security,comeet,terrasecurity/1B.006,
 Texas Instruments,oracle,edbz.fa.us2.oraclecloud.com/CX,ti.com
-Thales,workday,thales.wd3.myworkdayjobs.com/thales/Careers,
+Thales,phenom,careers.thalesgroup.com/global/en,
 The5ers,comeet,AA.003:AA34A75352F5FBB4A754A755518551805FBB,
-Thermo Fisher Scientific,workday,thermofisher.wd5.myworkdayjobs.com/thermofisher/ThermoFisherCareers,
+Thermo Fisher Scientific,phenom,jobs.thermofisher.com/global/en,
 ThetaRay,comeet,thetaray/72.00F,
 Tipalti,greenhouse,tipaltisolutions,tipalti.com
 TLVTech,smartrecruiters,TLVTech,

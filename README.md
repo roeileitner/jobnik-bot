@@ -76,6 +76,8 @@ disk is nearly full, and when the server is not the free kind. Limits: `TRAFFIC_
 - **Graduated?** Add `junior|graduate|entry[- ]level` to `STUDENT` in `bot.py`.
 
 ## What it does not cover
+- About 30 companies that list their jobs only on Workday, among them **Intel, KLA, Marvell, Broadcom, Samsung** and **Red Hat**: Workday
+  shows programs a bot check. The daily message lists them. Use their own alerts.
 - **Meta**, **LinkedIn** and **Rapid7** forbid automated reading. **IAI, Rafael, Netflix, Yad2, Fiverr** and **AMD** could
   not be read. Use their own alerts.
 - Companies in `not_found.txt` (created by `discover.py`) have no job feed that could be found.

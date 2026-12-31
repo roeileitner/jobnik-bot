@@ -201,8 +201,11 @@ class Service:
     def scan(self):
         memory, now = self.memory, time.time()
         boards = {r["board"]: r for r in memory.run("SELECT * FROM boards")}
-        rows = [r for r in self.companies() if bot.key_of(r) not in boards or
-                now - boards[bot.key_of(r)]["tried"] >= bot.MIN_GAP_MINUTES.get(r["ats"], 0) * 60 - 30]
+        def due(r):
+            board = boards.get(bot.key_of(r))
+            gap = 24 * 60 if board and closed(board) else bot.MIN_GAP_MINUTES.get(r["ats"], 0)
+            return not board or now - board["tried"] >= gap * 60 - 30
+        rows = [r for r in self.companies() if due(r)]
         bot._plans.clear()
         bot._plans.update(memory.get("workday", {}))
         errors = {}
@@ -412,16 +415,19 @@ class Service:
     def status(self):
         names = {bot.key_of(r): r["name"] for r in self.companies()}
         boards = [b for b in self.memory.run("SELECT * FROM boards") if b["board"] in names]
-        broken = sorted((names[b["board"]] for b in boards if not b["known"] or b["fails"] >= 20), key=str.lower)
+        broken = sorted((names[b["board"]] for b in boards if not closed(b) and (not b["known"] or b["fails"] >= 20)), key=str.lower)
+        shut = sorted((names[b["board"]] for b in boards if closed(b)), key=str.lower)
         new = self.memory.run("SELECT COUNT(*) FROM jobs WHERE first > ?", int(time.time() - 86400))[0][0]
         people = self.memory.run("SELECT COUNT(*) FROM users WHERE status = 'active'")[0][0]
         last = self.memory.get("last_scan")
-        lines = [f"✅ Bot is running: {len(names) - len(broken)} of {len(names)} boards working, {new} new jobs in the last 24 hours, {people} {'person' if people == 1 else 'people'}."]
+        lines = [f"✅ Bot is running: {len(names) - len(broken) - len(shut)} of {len(names)} boards working, {new} new jobs in the last 24 hours, {people} {'person' if people == 1 else 'people'}."]
         if last:
             lines.append(f"Last scan: {datetime.fromtimestamp(last['at'], bot.ISRAEL_TIME):%H:%M}, {last['seconds']} seconds.")
         lines += usage_lines(self.memory.get("usage"))
         if broken:
             lines.append(f"⚠️ Not working ({len(broken)}): " + html.escape(", ".join(broken))[:3000])
+        if shut:
+            lines.append(f"🔒 Closed to bots ({len(shut)}), use their own alerts: " + html.escape(", ".join(shut))[:3000])
         return lines
 
     def daily_message(self):
@@ -576,6 +582,10 @@ def usage_warnings(usage):
 
 
 # ---------------------------------------------------------------- small helpers
+def closed(board):
+    return (board["error"] or "").startswith("BotCheck")
+
+
 def as_job(row):
     return {"title": row["title"], "url": row["url"], "where": row["place"], "posted": bot.when(row["posted"]), "updated": bot.when(row["updated"])}
 

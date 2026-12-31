@@ -16,6 +16,7 @@ import details
 import server
 
 ADMIN, DANA, OMER = 1, 2, 3
+shut, asked = set(), []
 sent, boards, broken, blocked = [], {}, set(), set()
 telegram_works = [True]
 logs = io.StringIO()  # everything the service prints
@@ -31,6 +32,9 @@ def fake_telegram(text, chat=None, silent=False, buttons=None):
 
 
 def fake_reader(board):
+    asked.append(board)
+    if board in shut:
+        raise bot.BotCheck("the site only lets humans in")
     if board in broken:
         raise ValueError("no job list")
     about = "<h3>Requirements</h3><li>Student in second year</li>"
@@ -208,6 +212,37 @@ def test_people():
     assert "Omer" not in logs.getvalue() and not re.search("student|intern|example\\.com", logs.getvalue(), re.I), "no names or jobs in the log"
 
 
+def test_closed():
+    """A site that asks for a human is left alone for a day, and is listed apart."""
+    start(tempfile.mkdtemp())
+    companies("A", "B")
+    shut.add("B")
+    scan()
+    asked.clear()
+    scan()
+    assert asked == ["A"], "not asked again"
+    assert any("Closed to bots (1)" in line and line.endswith(": B") for line in service.status()) and not any("Not working" in line for line in service.status())
+    service.memory.run("UPDATE boards SET tried = tried - 86400 WHERE board = 'fake|B'")
+    shut.clear()
+    assert "Data Student 99" in "\n".join(scan()), "but tomorrow, in case it opened"
+
+    class Page(io.BytesIO):
+        headers = {"Cf-Mitigated": "challenge"}
+    real, calls = urllib.request.urlopen, []
+
+    def urlopen(request, timeout):
+        calls.append(request)
+        raise urllib.error.HTTPError(request.full_url, 429, "", Page.headers, Page())
+    urllib.request.urlopen = urlopen
+    try:
+        bot.download("https://example.com/x")
+        raise AssertionError("no error")
+    except bot.BotCheck:
+        assert len(calls) == 1, "and no second try"
+    finally:
+        urllib.request.urlopen = real
+
+
 def test_import():
     folder = tempfile.mkdtemp()
     memory = server.Memory(os.path.join(folder, "jobnik.db"))
@@ -362,6 +397,10 @@ def test_readers():
                    "<item><title><![CDATA[QA Student]]></title><description><![CDATA[Germany]]></description><link>https://x/8</link></item></rss>",
         "taleo": "".join(f"'9','{t}','9','26{n}','{p}','false','','Full-time','Dec 29, 2026','Apply','Apply for this position ({t})',"
                          f"'Submission for the position: {t} - (Job Number: 26{n})'," for n, t, p in ((1, "R%26D Student (QA)", "IL-IL-Tel Aviv"), (2, "Student", "US-IL-Chicago"))),
+        "phenom": 'x phApp.ddo = {"eagerLoadRefineSearch":{"totalHits":2,"data":{"jobs":[{"jobId":"1","title":"C++ Intern","jobSeqNo":"S1","location":"Office","country":"Israel"},'
+                  '{"jobId":"2","title":"QA Intern","jobSeqNo":"S2","location":"Pune","country":"India"}]}}}; more',
+        "feed": "<job><title><![CDATA[R&D Student]]></title><date><![CDATA[Tue, 29 Dec 2026 08:00:00 GMT]]></date><url><![CDATA[https://x/1]]></url><city><![CDATA[Lod]]></city>"
+                "<country><![CDATA[Israel]]></country></job><job><title>Student</title><country>Italy</country></job>",
         "weka": r'{\"id\":5191973007,\"title\":\"R\\u0026D Student\",\"offices\":[{\"id\":4027736007}],\"location\":\"Tel Aviv-Yafo, Israel\"}',
     }
     real = bot.download
@@ -373,7 +412,8 @@ def test_readers():
     finally:
         bot.download = real
     assert found == {"links": [("C++ Student", True), ("Data Student", False)], "avature": [("Software Student", True), ("QA Student", False)],
-                     "taleo": [("R&D Student (QA)", True), ("Student", False)], "weka": [("R&D Student", True)]}, found
+                     "taleo": [("R&D Student (QA)", True), ("Student", False)], "weka": [("R&D Student", True)],
+                     "phenom": [("C++ Intern", True), ("QA Intern", False)], "feed": [("R&D Student", True)]}, found
 
 
 def test_telegram():
@@ -418,6 +458,7 @@ def main():
     start(folder)
     test_scans(folder)
     test_people()
+    test_closed()
     test_import()
     test_usage()
     test_trial()
