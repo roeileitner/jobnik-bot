@@ -7,6 +7,7 @@ Settings come from the environment (on the server: /etc/jobnik.env):
     TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   the bot, and the chat of its owner (the admin)
     DATA_DIR                               where jobnik.db is kept. It holds people's Telegram numbers: never publish it
     TRAFFIC_LIMIT_GB, CREDIT_USD           the free allowance per month, for the usage warnings
+    MAIL_USER, MAIL_PASS, MAIL_HOST        optional: dedicated IMAP mailbox for job alert emails (LinkedIn, Workday, etc.)
 
 Two threads: one scans, one answers messages. Everything they remember is in the database, and a job is marked as handled
 for a person only after Telegram accepted the message, so nothing is lost or sent twice when the program is restarted.
@@ -30,6 +31,7 @@ from datetime import datetime, timedelta, timezone
 
 import bot
 import details
+import mail
 
 DATA = os.environ.get("DATA_DIR") or bot.HERE
 SUMMARY_HOUR = 9             # the daily message to the admin, Israel time
@@ -180,7 +182,7 @@ class Service:
             found = json.load(f)
         return bot.load_companies(found)
 
-    def remember_jobs(self, company, key, jobs):
+    def remember_jobs(self, company, key, jobs, fetch_details=True):
         """Store the jobs of one board that are worth an alert. Returns the ones never seen before."""
         now, new = int(time.time()), []
         with self.memory.together():
@@ -189,13 +191,14 @@ class Service:
                 if j["url"].startswith("https://") and bot.grade(j) and not self.memory.run("UPDATE jobs SET listed = ? WHERE job = ? RETURNING job", now, id):
                     new.append((id, j))
         new = list(dict(new).items())
-        with cf.ThreadPoolExecutor(bot.PER_HOST) as pool:
-            list(pool.map(details.complete, [j for _, j in new]))
+        if fetch_details and new:
+            with cf.ThreadPoolExecutor(bot.PER_HOST) as pool:
+                list(pool.map(details.complete, [j for _, j in new]))
         with self.memory.together():
             for id, j in new:
                 day = lambda d: d and d.isoformat()
                 self.memory.run("INSERT OR REPLACE INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", id, company, bot.grade(j), j["title"], j["url"],
-                                j["where"], day(j["posted"]), day(j["updated"]), now, now, details.text_for(j["do"], j["need"]))
+                                j["where"], day(j["posted"]), day(j["updated"]), now, now, details.text_for(j.get("do", []), j.get("need", [])))
         return [id for id, _ in new]
 
     def scan(self):
@@ -237,10 +240,27 @@ class Service:
         memory.put("last_scan", {"at": int(now), "seconds": round(time.time() - now), "read": len(rows) - len(errors), "of": len(rows)})
         print(f"read {len(rows) - len(errors)} of {len(rows)} boards in {time.time() - now:.0f}s", flush=True)
 
+    def check_mail(self):
+        """Read new job alert emails from the configured IMAP mailbox (LinkedIn, Workday, etc.) and deliver to everyone."""
+        if not mail.configured():
+            return
+        try:
+            found, new_state = mail.fetch_new(self.memory.get("mail_state"), mail.all_companies())
+            new_ids = []
+            for key, company, j in found:
+                new_ids += self.remember_jobs(company, key, [j], fetch_details=False)
+            self.memory.put("mail_state", new_state)
+            self.memory.put("mail_status", {"ok": True, "at": int(time.time())})
+            if new_ids:
+                self.deliver_to_all([j for j in self.open_jobs() if j["job"] in set(new_ids)])
+        except Exception as error:
+            self.memory.put("mail_status", {"ok": False, "at": int(time.time()), "error": type(error).__name__})
+            print("check_mail failed:", type(error).__name__, flush=True)
+
     def scan_forever(self):
         while True:
             started = time.time()
-            for step in (self.scan, self.watch_usage, self.watch_trial, self.daily_message, self.weekly_search):
+            for step in (self.scan, self.check_mail, self.watch_usage, self.watch_trial, self.daily_message, self.weekly_search):
                 try:
                     step()
                     if step == self.scan:
@@ -382,7 +402,8 @@ class Service:
             self.forget(chat)
 
     def names(self):
-        return sorted({r["name"] for r in self.companies()} | {r["company"] for r in self.memory.run("SELECT company FROM muted")}, key=str.lower)
+        return sorted({r["name"] for r in self.companies()} | {r["company"] for r in self.memory.run("SELECT company FROM muted")}
+                      | {r["company"] for r in self.memory.run("SELECT DISTINCT company FROM jobs")}, key=str.lower)
 
     def mute(self, chat, words):
         if not words:
@@ -423,6 +444,14 @@ class Service:
         lines = [f"✅ Bot is running: {len(names) - len(broken) - len(shut)} of {len(names)} boards working, {new} new jobs in the last 24 hours, {people} {'person' if people == 1 else 'people'}."]
         if last:
             lines.append(f"Last scan: {datetime.fromtimestamp(last['at'], bot.ISRAEL_TIME):%H:%M}, {last['seconds']} seconds.")
+        if mail.configured():
+            ms = self.memory.get("mail_status")
+            if ms and ms.get("ok"):
+                lines.append(f"📬 Mail alerts: active (checked {datetime.fromtimestamp(ms['at'], bot.ISRAEL_TIME):%H:%M}).")
+            elif ms:
+                lines.append(f"⚠️ Mail alerts: failed ({html.escape(ms.get('error', 'error'))}).")
+            else:
+                lines.append("📬 Mail alerts: configured, waiting for first check.")
         lines += usage_lines(self.memory.get("usage"))
         if broken:
             lines.append(f"⚠️ Not working ({len(broken)}): " + html.escape(", ".join(broken))[:3000])
@@ -487,7 +516,7 @@ class Service:
                 writer.writeheader()
                 writer.writerows(rows)
             subprocess.run([sys.executable, os.path.join(bot.HERE, "discover.py")], timeout=5 * 3600, check=True, stdout=subprocess.DEVNULL,
-                           env={**{k: v for k, v in os.environ.items() if not k.startswith("TELEGRAM_")}, "COMPANIES_FILE": work,
+                           env={**{k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "MAIL_"))}, "COMPANIES_FILE": work,
                                 "NOT_FOUND_FILE": os.path.join(DATA, "not_found.txt"), "SEARCH_WORKERS": "8"})
             with open(work, encoding="utf-8", newline="") as f:
                 after = {r["name"]: (r["ats"], r["board"]) for r in csv.DictReader(f) if r["name"] in missing and r["ats"]}

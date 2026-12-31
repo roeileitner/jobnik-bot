@@ -8,6 +8,7 @@ Telegram. Python standard library only, nothing to install. It never applies to 
 | `server.py` | The program that runs all day: scans, sends, answers people, warns about usage |
 | `bot.py` | Reads the job boards and decides which jobs are worth an alert |
 | `details.py` | Picks what you do and what they ask for out of a job's description, for the alert |
+| `mail.py` | Optional: reads a dedicated IMAP mailbox for LinkedIn, Workday, and other job alert emails |
 | `companies.csv` | The companies. A row with an empty `ats` has no known job board yet and is skipped |
 | `discover.py` | Finds the job board of companies that have none yet. The server runs it every Saturday |
 | `not_found.txt` | Companies without a job board that could be found |
@@ -77,11 +78,23 @@ disk is nearly full, and when the server is not the free kind. Limits: `TRAFFIC_
 
 ## What it does not cover
 - About 30 companies that list their jobs only on Workday, among them **Intel, KLA, Marvell, Broadcom, Samsung** and **Red Hat**: Workday
-  shows programs a bot check. The daily message lists them. Use their own alerts.
+  shows programs a bot check. The daily message lists them. Use their own alerts, or forward them through a dedicated mailbox (below).
 - **Meta**, **LinkedIn** and **Rapid7** forbid automated reading. **IAI, Rafael, Netflix, Yad2, Fiverr** and **AMD** could
-  not be read. Use their own alerts.
+  not be read. Use their own alerts, or the mailbox option below.
 - Companies in `not_found.txt` (created by `discover.py`) have no job feed that could be found.
 - A student job whose title does not say so, on a board that does not label it either.
+
+## 6. Optional: email alerts for closed companies
+To also forward alerts from **LinkedIn**, **Workday**, and other closed sites to everyone on the bot, subscribe a separate
+free IMAP mailbox (for example, a dedicated Gmail with an App Password) to their job alert emails and add to `/etc/jobnik.env`
+(or `.env` locally):
+```
+MAIL_HOST=imap.gmail.com
+MAIL_USER=your-alerts-mailbox@gmail.com
+MAIL_PASS=your-imap-or-app-password
+```
+`MAIL_HOST` defaults to `imap.gmail.com` (`MAIL_PORT=993`, `MAIL_FOLDER=INBOX`), so any standard IMAP provider works.
+Then restart the service: `sudo systemctl restart jobnik`.
 
 ⭐ means software, data, AI or security. 🔔 means another student job that may fit.
 A silent message each morning says the bot is alive and lists boards that stopped working.

@@ -13,6 +13,7 @@ from datetime import datetime
 
 import bot
 import details
+import mail
 import server
 
 ADMIN, DANA, OMER = 1, 2, 3
@@ -449,6 +450,122 @@ def test_telegram():
         del os.environ["TELEGRAM_BOT_TOKEN"]
 
 
+def test_mail():
+    """LinkedIn, Workday, and generic job alert emails: parsing, dedup, filtering, mute, and delivery to everyone."""
+    sample_rows = [
+        {"name": "Intel", "ats": "workday", "board": "intel.wd1.myworkdayjobs.com/intel/External", "site": "intel.com"},
+        {"name": "KLA", "ats": "workday", "board": "kla.wd1.myworkdayjobs.com/kla/Search", "site": "kla.com"},
+        {"name": "Samsung Israel", "ats": "workday", "board": "sec.wd3.myworkdayjobs.com/sec/Samsung_Careers", "site": ""},
+        {"name": "Meta", "ats": "", "board": "", "site": "meta.com"},
+    ]
+
+    # 1. LinkedIn HTML email (both separate links and multi-line card link, plus foreign & non-student roles)
+    li_email = (
+        b"From: LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>\r\n"
+        b"Subject: \"software student\": Intel and more\r\n"
+        b"Date: Thu, 31 Dec 2026 14:00:00 +0000\r\n"
+        b"Content-Type: text/html; charset=utf-8\r\n\r\n"
+        b'<html><body>'
+        b'<div><a href="https://www.linkedin.com/comm/jobs/view/4111111111/?trackingId=abc">Software Engineer Student</a>'
+        b'<p>Intel Corporation &middot; Haifa, Israel (Hybrid)</p><p>Actively recruiting</p></div>'
+        b'<div><a href="https://il.linkedin.com/comm/jobs/view/4222222222/?ref=1"><div>AI Research Intern</div><div>Meta &middot; Tel Aviv, Israel</div></a></div>'
+        b'<div><a href="https://www.linkedin.com/jobs/view/4333333333/">Software Intern</a><p>Intel &middot; Austin, TX</p></div>'
+        b'<div><a href="https://www.linkedin.com/jobs/view/4444444444/">Senior Software Engineer</a><p>Intel &middot; Haifa, Israel</p></div>'
+        b'</body></html>'
+    )
+    li_jobs = mail.parse_email(li_email, sample_rows)
+    li_kept = [(k, c, j["title"], j["url"]) for k, c, j in li_jobs if bot.grade(j)]
+    assert li_kept == [
+        ("mail|linkedin", "Intel", "Software Engineer Student", "https://www.linkedin.com/jobs/view/4111111111/"),
+        ("mail|linkedin", "Meta", "AI Research Intern", "https://www.linkedin.com/jobs/view/4222222222/"),
+    ], li_kept
+
+    # 2. LinkedIn plain-text fallback
+    li_plain = (
+        b"From: jobalerts-noreply@linkedin.com\r\n"
+        b"Subject: New jobs in Israel\r\n"
+        b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+        b"Backend Developer Student\n"
+        b"Intel Corporation\n"
+        b"Petah Tikva, Israel\n"
+        b"View job: https://www.linkedin.com/comm/jobs/view/4555555555/?trk=x\n"
+    )
+    lp_jobs = [(c, j["title"], j["url"]) for _, c, j in mail.parse_email(li_plain, sample_rows) if bot.grade(j)]
+    assert lp_jobs == [("Intel", "Backend Developer Student", "https://www.linkedin.com/jobs/view/4555555555/")], lp_jobs
+
+    # 3. Workday HTML email (tenant -> clean company name, redirect unwrap, path location)
+    wd_email = (
+        b"From: KLA Careers <donotreply@myworkday.com>\r\n"
+        b"Subject: Your KLA Job Alert\r\n"
+        b"Date: Thu, 31 Dec 2026 14:05:00 +0000\r\n"
+        b"Content-Type: text/html; charset=utf-8\r\n\r\n"
+        b'<html><body>'
+        b'<a href="https://kla.wd1.myworkdayjobs.com/en-US/Search/job/Migdal-HaEmek/Software-Student_2601234?source=alert">Software Student</a>'
+        b'<span>Migdal HaEmek, Israel</span>'
+        b'<a href="https://click.example.com/?url=https%3A%2F%2Fsec.wd3.myworkdayjobs.com%2FSamsung_Careers%2Fjob%2FTel-Aviv%2FCyber-Intern_R99">View Job</a>'
+        b'</body></html>'
+    )
+    wd_jobs = [(k, c, j["title"], j["url"]) for k, c, j in mail.parse_email(wd_email, sample_rows) if bot.grade(j)]
+    assert wd_jobs == [
+        ("mail|workday", "KLA", "Software Student", "https://kla.wd1.myworkdayjobs.com/Search/job/Migdal-HaEmek/Software-Student_2601234"),
+        ("mail|workday", "Samsung Israel", "Cyber Intern", "https://sec.wd3.myworkdayjobs.com/Samsung_Careers/job/Tel-Aviv/Cyber-Intern_R99"),
+    ], wd_jobs
+
+    # 4. Generic alert email (e.g. Meta)
+    gen_email = (
+        b"From: Meta Careers <careers@meta.com>\r\n"
+        b"Subject: New student jobs in Israel\r\n"
+        b"Content-Type: text/html; charset=utf-8\r\n\r\n"
+        b'<a href="https://www.metacareers.com/jobs/12345">Software Engineering Intern</a>'
+        b'<p>Tel Aviv, Israel</p>'
+        b'<a href="https://www.metacareers.com/unsubscribe">Unsubscribe</a>'
+    )
+    gen_jobs = [(k, c, j["title"]) for k, c, j in mail.parse_email(gen_email, sample_rows) if bot.grade(j)]
+    assert gen_jobs == [("mail|other", "Meta", "Software Engineering Intern")], gen_jobs
+
+    # 5. End-to-end check_mail() in Service: delivers to everyone, respects mute, never scrapes LinkedIn/Workday
+    start(tempfile.mkdtemp())
+    companies("A")
+    write(DANA, "/start", "Dana")
+    press(ADMIN, f"yes:{DANA}")
+    sent.clear()
+    service.check_mail()  # unconfigured: no-op
+    assert not sent and not any("Mail alerts" in ln for ln in service.status())
+
+    real_fetch, real_download = mail.fetch_new, bot.download
+    os.environ["MAIL_USER"], os.environ["MAIL_PASS"] = "alerts@example.com", "app-pass"
+    try:
+        bot.download = lambda *a, **k: (_ for _ in ()).throw(AssertionError("mail alerts must not scrape job URLs"))
+        # Dana mutes KLA before the alert arrives
+        service.memory.run("INSERT INTO muted VALUES (?, ?)", DANA, "KLA")
+        batch = mail.parse_email(li_email, sample_rows) + mail.parse_email(wd_email, sample_rows)
+        mail.fetch_new = lambda state, rows: (batch, {"validity": "1", "uid": 10})
+        sent.clear()
+        service.check_mail()
+        admin_got = "\n".join(collected(ADMIN))
+        dana_got = "\n".join(collected(DANA))
+        assert "Software Engineer Student" in admin_got and "KLA" in admin_got and "Samsung Israel" in admin_got, admin_got
+        assert "Software Engineer Student" in dana_got and "KLA" not in dana_got and "Samsung Israel" in dana_got, dana_got
+        assert any("Mail alerts: active" in ln for ln in service.status())
+        assert "Meta" in service.names(), "email-sourced company can be muted with /mute"
+
+        # Repeating the exact same batch sends nothing
+        sent.clear()
+        service.check_mail()
+        assert not sent, "mail jobs are not repeated"
+
+        # Failure is reported in /status without leaking credentials
+        mail.fetch_new = lambda state, rows: (_ for _ in ()).throw(RuntimeError("bad login"))
+        with contextlib.redirect_stdout(logs):
+            service.check_mail()
+        assert any("Mail alerts: failed (RuntimeError)" in ln for ln in service.status())
+        assert "app-pass" not in logs.getvalue()
+    finally:
+        mail.fetch_new, bot.download = real_fetch, real_download
+        os.environ.pop("MAIL_USER", None)
+        os.environ.pop("MAIL_PASS", None)
+
+
 def main():
     test_telegram()
     folder = tempfile.mkdtemp()
@@ -465,6 +582,7 @@ def main():
     test_details()
     test_workday()
     test_readers()
+    test_mail()
     print("everything behaves")
 
 
