@@ -239,7 +239,7 @@ def comeet(board):
             continue
         place = j.get("location") or {}
         out.append(job(j["uid"], j["name"], j.get("url_detected_page") or j.get("url_comeet_hosted_page") or j.get("url_active_page"),
-                       ", ".join(filter(None, dict.fromkeys([place.get("name"), place.get("city")]))), None,
+                       (place.get("name") or "") if (place.get("city") or "") in (place.get("name") or "") else f"{place.get('name') or ''}, {place['city']}".strip(", "), None,
                        f"{j.get('employment_type') or ''} {j.get('experience_level') or ''}", place.get("country") == "IL", j.get("time_updated"),
                        details=f"https://www.comeet.co/careers-api/2.0/company/{uid}/positions/{j['uid']}?token={token}&details=true" if ":" in board else j.get("url_comeet_hosted_page") or ""))
     return out
@@ -519,11 +519,16 @@ def taleo(address):
             for number, place, day, title in rows]
 
 
+def afternoon(text):
+    """Elbit writes 2:30 for half past two in the afternoon, in UTC. Nobody opens jobs from 1 to 5 at night, so those hours are afternoons."""
+    return re.sub(r"T0([1-5]):", lambda hour: f"T{int(hour[1]) + 12}:", text or "")
+
+
 def elbit(host):
     jobs = get_json(f"https://{host}/cron/jobs.json")
     if not isinstance(jobs, list):
         raise ValueError("no job list")
-    return [job(j["jobId"], j["jobTitle"], f"https://{host}/job/?jid={j['jobId']}", j.get("area"), j.get("openDate"), "", True,
+    return [job(j["jobId"], j["jobTitle"], f"https://{host}/job/?jid={j['jobId']}", j.get("area"), afternoon(j.get("openDate")), "", True,
                 about="<br>".join(filter(None, [j.get("description"), j.get("requirements") and "<h3>Requirements</h3>" + j["requirements"], j.get("skills")])))
             for j in jobs if str(j.get("status", 1)) == "1"]
 
@@ -610,20 +615,28 @@ def link(j):
 
 
 def date_text(j, short=False):
+    """When the job was opened, with the time if the site gives one. Some sites only say when it was last changed."""
     day = j["posted"] or j["updated"]
     if not day:
-        return "no date given"
-    exact = day.strftime("%H%M") != "0000"  # some boards give only the day
+        return "no date given" if short else "Opening date not given"
+    exact = has_time(day)
     day = day.astimezone(ISRAEL_TIME) if exact else day
     text = day.strftime("%d %b" + " %Y" * (not short or day.year != datetime.now(ISRAEL_TIME).year) + ", %H:%M" * (exact and not short))
-    return ("" if short else "Posted ") + text if j["posted"] else ("updated " if short else "Updated ") + text
+    return ("" if short else "Opened ") + text if j["posted"] else ("updated " if short else "Opening date not given, last updated ") + text
 
 
-def alert(company, j, star):
+def has_time(day):
+    return bool(day) and day.strftime("%H%M") != "0000"  # some boards give only the day
+
+
+def alert(company, j, star, seen=None):
+    """seen: when the bot first saw the job. Shown when the site itself does not give the exact time."""
     lines = [f"{'⭐' if star else '🔔'} <b>{html.escape(company)}</b>", link(j)]
     if j["where"]:
         lines.append("📍 " + html.escape(j["where"][:120]))
-    lines.append("🗓 " + date_text(j)[0].upper() + date_text(j)[1:])
+    lines.append("🗓 " + date_text(j))
+    if seen and not has_time(j["posted"]):
+        lines.append("👀 First seen " + datetime.fromtimestamp(seen, ISRAEL_TIME).strftime("%d %b, %H:%M"))
     return "\n".join(lines)
 
 

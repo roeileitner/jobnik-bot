@@ -131,7 +131,7 @@ class Service:
             groups = list(groups.values())
             if len(groups) < LIST_FROM:
                 for same in groups:
-                    bot.telegram(bot.alert(same[0]["company"], as_job(same[0]), same[0]["grade"] == 2) + "\n" + same[0]["summary"], chat)
+                    bot.telegram(bot.alert(same[0]["company"], as_job(same[0]), same[0]["grade"] == 2, same[0]["first"]) + "\n" + same[0]["summary"], chat)
                     self.mark(chat, same)
                 return
             for start in range(0, len(groups), 10):  # each part is remembered as soon as Telegram accepted it

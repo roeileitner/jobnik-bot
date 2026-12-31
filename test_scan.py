@@ -258,10 +258,10 @@ def test_details():
             bot.download = lambda url: json.dumps(feed)
             j = details.complete(bot.job(1, "x", "https://x", details="https://y"))
             assert (j["do"], j["need"]) == (["Develop drivers for chips"], ["Student in second year"]), (name, j)
-            assert name != "workday" or bot.date_text(j) == "Posted 10 Dec 2026", "the date comes with the same request"
+            assert name != "workday" or bot.date_text(j) == "Opened 10 Dec 2026", "the date comes with the same request"
         bot.download = lambda url: 1 / 0
         j = details.complete(bot.job(1, "x", "https://x"))
-        assert not j["do"] and not j["need"] and bot.date_text(j) == "no date given", "a broken page does not stop the alert"
+        assert not j["do"] and not j["need"] and bot.date_text(j) == "Opening date not given", "a broken page does not stop the alert"
         for bad in ("", "{", "{}", "<p>nothing</p>", "[1]"):
             bot.download = lambda url: bad
             with contextlib.redirect_stdout(logs):
@@ -350,7 +350,11 @@ def test_readers():
     same = [{"ats": "comeet", "board": b} for b in ("cyera/17.008", "17.008:7182A9")]
     assert bot.key_of(same[0]) == bot.key_of(same[1]), "both address forms of a Comeet board are one board"
     day = bot.when("2026-12-10")
-    assert bot.date_text(bot.job(1, "x", "", posted="2026-12-10")) == "Posted 10 Dec 2026"
+    assert bot.date_text(bot.job(1, "x", "", posted="2026-12-10")) == "Opened 10 Dec 2026"
+    assert [bot.afternoon(f"2026-12-10T{h}:30:00")[11:13] for h in ("00", "01", "05", "06", "12")] == ["00", "13", "17", "06", "12"]
+    exact = bot.job(1, "x", "", posted="2026-12-10T08:05:00Z")
+    assert bot.date_text(exact) == "Opened 10 Dec 2026, 10:05", "the time, in Israel"
+    assert "First seen" not in bot.alert("A", exact, True, time.time()) and "First seen" in bot.alert("A", bot.job(1, "x", "", posted="2026-12-10"), True, time.time())
     assert bot.date_text(bot.job(1, "x", "", updated="2020-12-10"), short=True) == "updated 10 Dec 2020", "an update is not called a posting date"
     pages = {  # small copies of how these sites write their lists
         "links": '<a href="/jobs/1">C++ Student</a><p>Israel</p><a href="/jobs/2">Data Student</a><p>London</p>',

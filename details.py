@@ -39,7 +39,7 @@ def complete(j):
     except Exception:  # an alert without these lines is better than no alert
         pass
     try:
-        if not j["posted"] and not j["updated"]:
+        if not j["posted"]:
             found = re.search(r'\\?"(?:datePosted|postDateInGMT|postingDate|startDate)\\?"\s*:\s*\\?"(\d{4}-\d\d-\d\d[^"\\]*)', page)
             j["posted"] = bot.when(found[1]) if found else None
         j["do"], j["need"] = pick(j["about"] or description(page), j["title"])
@@ -211,7 +211,7 @@ DUTY = re.compile(r"\b(?:develop|design|build|test|writ|implement|analy|research
 def text_for(do, need):
     """The lines as they appear in the alert."""
     out = []
-    for name, lines in (("🛠 <b>You'll do</b>", do), ("🎓 <b>They want</b>", need)):
+    for name, lines in (("🛠 <b>You'll do</b>", do), ("🎓 <b>Requirements</b>", need)):
         if lines:
             out += ["", name] + ["• " + html.escape(line) for line in lines]
     return "\n".join(out)
