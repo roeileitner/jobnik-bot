@@ -64,8 +64,10 @@ OTHER_FIELD = re.compile(r"mechanic|chemi|material|practical engineer|technician
                          r"מכונות|טכנאי|הנדסאי|כימי|חומרים|אזרחית|תעשי|אופטי|פיזיק|חשמל|אלקטרוניק|חומרה|ביולוג|מעבדה|רכש|לוגיסט|ייצור|אדריכל", re.I)
 # business fields: only "software" or "developer" in the title can bring these back
 BUSINESS = re.compile(r"market|\bhr\b|human resource|\bpeople and\b|welfare|recruit|talent|\blegal|\blaw\b|financ|account|econom|tax\b|audit|(?<!pre)(?<!pre-)sales|"
-                      r"business development|customer success|content|copywrit|social media|\bpr\b|office|admin|translat|payroll|"
-                      r"שיווק|רווחה|מתמחים עתידיים|יחידת הביטחון|פיתוח עסקי|משאבי אנוש|גיוס|משפט|חשבונ|ראיית חשבון|רואה חשבון|כספים|כלכל|מכירות|תוכן|אדמינ|מזכיר|שכר", re.I)
+                      r"business development|customer success|customer service|employee experience|ambassador|call center|back[- ]?office|receptionist|cashier|waiter|driver|barista|courier|security guard|"
+                      r"content|copywrit|social media|\bpr\b|office|admin|translat|payroll|"
+                      r"שיווק|רווחה|מתמחים עתידיים|יחידת הביטחון|פיתוח עסקי|משאבי אנוש|גיוס|משפט|חשבונ|ראיית חשבון|רואה חשבון|כספים|כלכל|מכירות|תוכן|אדמינ|מזכיר|שכר|שגריר|"
+                      r"שירות לקוחות|נציג.? (?:שירות|מכירות|טלמרקטינג|מוקד)|מוקדנ|מוקד טלפוני|טלמרקטינג|טלפנ|בק אופיס|מאבטח|סייר|בודק.? בטחונ|מלצר|ברמנ|טבח|קופאי|שליח|נהג|ניקיון|מחסנאי", re.I)
 STRONG_SOFTWARE = re.compile(r"software|developer|firmware|programm|תוכנה|מפתח", re.I)
 ADVANCED_ONLY = re.compile(r"\bph\.?\s?d|\bmba\b|post-?doc|\bm\.?\s?s\.?\s?c\b|\bmaster'?s\b|דוקטור|תואר שני", re.I)
 FIRST_DEGREE = re.compile(r"\bb\.?\s?sc|\bbs|\bb\.?a\b|bachelor|undergrad|תואר ראשון", re.I)
@@ -675,13 +677,25 @@ def has_time(day):
 
 
 def alert(company, j, star, seen=None):
-    """seen: when the bot first saw the job. Shown when the site itself does not give the exact time."""
+    """seen: when the bot first saw the job. Marks fresh listings with 🆕 and shows First seen only for older ones."""
     lines = [f"{'⭐' if star else '🔔'} <b>{html.escape(company)}</b>", link(j)]
     if j["where"]:
         lines.append("📍 " + html.escape(j["where"][:120]))
-    lines.append("🗓 " + date_text(j))
-    if seen and not has_time(j["posted"]):
-        lines.append("👀 First seen " + datetime.fromtimestamp(seen, ISRAEL_TIME).strftime("%d %b, %H:%M"))
+    seen_dt = datetime.fromtimestamp(seen, ISRAEL_TIME) if seen else None
+    posted = j["posted"]
+    if posted and seen_dt:
+        age_days = (seen_dt.date() - posted.astimezone(ISRAEL_TIME).date()).days
+        lines.append(("🆕 " if age_days <= 1 else "🗓 ") + date_text(j))
+        if not has_time(posted) and age_days >= 2:
+            lines.append("👀 First seen " + seen_dt.strftime("%d %b, %H:%M"))
+    elif not posted and not j["updated"] and seen_dt:
+        if time.time() - seen < 86400:
+            lines.append("🆕 New listing (opening date not given)")
+        else:
+            lines.append("🗓 " + date_text(j))
+            lines.append("👀 First seen " + seen_dt.strftime("%d %b, %H:%M"))
+    else:
+        lines.append("🗓 " + date_text(j))
     return "\n".join(lines)
 
 

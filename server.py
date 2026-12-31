@@ -466,7 +466,8 @@ class Service:
         if broken:
             lines.append(f"⚠️ Not working ({len(broken)}): " + html.escape(", ".join(broken))[:3000])
         if shut:
-            lines.append(f"🔒 Closed to bots ({len(shut)}), use their own alerts: " + html.escape(", ".join(shut))[:3000])
+            note = "covered via mail alerts" if mail.configured() else "use their own alerts"
+            lines.append(f"🔒 Closed to bots ({len(shut)}), {note}: " + html.escape(", ".join(shut))[:3000])
         return lines
 
     def daily_message(self):

@@ -25,6 +25,9 @@ CASES = [  # (expected grade, title, place): 2 = starred, 1 = sent, 0 = not sent
     (0, "People and Training Programs Support Student - Kiryat Gat", "Israel, Kiryat-Gat"), (0, "Student Planner", "Haifa"),
     (0, "Aerodynamics student", "Haifa"), (0, "Process Engineer Student", "Migdal HaEmek"), (0, "NDI engineering Student", "Haifa"), (0, "מתמחים עתידיים", "Tel Aviv-Yafo"),
     (0, "סטודנט/ית ליחידת הביטחון", "Modi'in"), (0, "Hardware Engineering Student", "Haifa"), (0, "Business Development Student", HERE), (0, "Finance Student", HERE),
+    (0, "דרושים מאבטחים לבר אילן - מתאים לסטודנטים", "רמת גן"), (0, "נציגי מוקד טלפוני חיפה - סטודנטים", "חיפה"),
+    (0, "סטודנט/ית לשירות לקוחות", "תל אביב"), (0, "Call Center Student", HERE), (2, "סטודנט/ית לאבטחת מידע", "תל אביב"),
+    (0, "Wix Store – Employee Experience Student", "תל אביב"), (0, "שגריר/ת סטודנטים טכנולוגי/ת Student Ambassador", "יפו"),
 ]
 
 

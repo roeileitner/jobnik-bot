@@ -533,6 +533,37 @@ def test_mail():
     gen_jobs = [(k, c, j["title"]) for k, c, j in mail.parse_email(gen_email, sample_rows) if bot.grade(j)]
     assert gen_jobs == [("mail|other", "Meta", "Software Engineering Intern")], gen_jobs
 
+    # 4b. Generalist Israeli board (Drushim): keeps CS/tech student jobs, drops generic non-tech student noise
+    drushim_email = (
+        "From: Drushim <alerts@drushim.co.il>\r\n"
+        "Subject: =?utf-8?B?157Xqdeo15XXqiDXodeY15XXk9eg15jXmdeq?=\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n\r\n"
+        '<a href="https://www.drushim.co.il/job/1">סטודנט/ית למשרה חלקית - עבודה מהבית</a>'
+        '<a href="https://www.drushim.co.il/job/2">דרושים מאבטחים - מתאים לסטודנטים</a>'
+        '<a href="https://www.drushim.co.il/job/3">סטודנט/ית לפיתוח תוכנה</a>'
+    ).encode("utf-8")
+    dr_jobs = [j["title"] for _, _, j in mail.parse_email(drushim_email, sample_rows) if bot.grade(j)]
+    assert dr_jobs == ["סטודנט/ית לפיתוח תוכנה"], dr_jobs
+
+    # 4c. Indeed Israel email: extracts real company, location, and extrapolates relative posting dates
+    indeed_email = (
+        "From: Indeed <alert@indeed.com>\r\n"
+        "Subject: 5 new student jobs in Israel\r\n"
+        "Date: Thu, 31 Dec 2026 20:03:00 +0000\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n\r\n"
+        '<div><a href="https://il.indeed.com/rc/clk?jk=1">Software Engineering Student – R&amp;D</a>'
+        '<p>Nanomotion Ltd. - יקנעם עילית, מחוז הצפון</p><p>Who Are We?...</p><p>1 day ago</p></div>'
+        '<div><a href="https://il.indeed.com/rc/clk?jk=2">Wix Store – Employee Experience Student</a>'
+        '<p>Wix - תל אביב -יפו, מחוז תל אביב</p><p>3 days ago</p></div>'
+        '<div><a href="https://il.indeed.com/rc/clk?jk=3">AI Research Intern</a>'
+        '<p>Qualcomm - מחוז חיפה</p><p>Just posted</p></div>'
+    ).encode("utf-8")
+    ind_jobs = [(c, j["title"], j["where"], bot.date_text(j)) for _, c, j in mail.parse_email(indeed_email, sample_rows) if bot.grade(j)]
+    assert ind_jobs == [
+        ("Nanomotion Ltd.", "Software Engineering Student – R&D", "יקנעם עילית, מחוז הצפון", "Opened 30 Dec 2026"),
+        ("Qualcomm", "AI Research Intern", "מחוז חיפה", "Opened 31 Dec 2026"),
+    ], ind_jobs
+
     # 5. End-to-end check_mail() in Service: delivers to everyone, respects mute, honest dates, cross-source dedup
     start(tempfile.mkdtemp())
     companies("A")
@@ -555,7 +586,7 @@ def test_mail():
         admin_got = "\n".join(collected(ADMIN))
         dana_got = "\n".join(collected(DANA))
         assert "Software Engineer Student" in admin_got and "KLA" in admin_got and "Samsung Israel" in admin_got, admin_got
-        assert "Opening date not given" in admin_got and "First seen" in admin_got, "email date is not falsely shown as opening date"
+        assert "🆕 New listing (opening date not given)" in admin_got and "First seen" not in admin_got, "fresh mail alerts mark new listing without First seen clutter"
         assert "Software Engineer Student" in dana_got and "KLA" not in dana_got and "Samsung Israel" in dana_got, dana_got
         assert any("Mail alerts: active" in ln for ln in service.status())
         assert "Meta" in service.names(), "email-sourced company can be muted with /mute"

@@ -425,14 +425,40 @@ def parse_workday(subject, sender_name, html_body, plain_body, index):
     return [("mail|workday", company, j) for company, j in out.values()]
 
 
-def parse_generic(subject, sender_name, sender_addr, html_body, index):
-    """Fallback for job alert emails from other closed companies (Meta, IAI, Rafael, AMD, etc.)."""
+GENERALIST_MAIL = ("drushim.co.il", "alljobs.co.il", "indeed.com", "glassdoor.com", "jobmaster.co.il")
+
+
+def relative_date(lines, ref_dt):
+    """Extrapolate a job's posting date from relative text like 'Just posted', '1 day ago', '3 days ago', '2 hours ago'."""
+    if not ref_dt:
+        return None
+    for text in lines:
+        if "+" in text:  # e.g. "30+ days ago" is not an exact opening date
+            continue
+        if re.search(r"\b(?:just posted|today)\b|היום|פורסם כעת", text, re.I):
+            return ref_dt.astimezone(timezone.utc).strftime("%Y-%m-%d")
+        if re.search(r"\byesterday\b|אתמול|לפני יום\b", text, re.I):
+            return (ref_dt.astimezone(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
+        m = re.search(r"\b(\d+)\s+days?\s+ago\b|לפני\s+(\d+)\s+ימים", text, re.I)
+        if m:
+            days = int(m[1] or m[2])
+            return (ref_dt.astimezone(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+        m = re.search(r"\b(\d+)\s+hours?\s+ago\b|לפני\s+(\d+)\s+שעות", text, re.I)
+        if m:
+            hours = int(m[1] or m[2])
+            return (ref_dt.astimezone(timezone.utc) - timedelta(hours=hours)).replace(microsecond=0)
+    return None
+
+
+def parse_generic(subject, sender_name, sender_addr, html_body, mail_dt, index):
+    """Fallback for job alert emails from other closed companies (Meta, IAI, Rafael, AMD, etc.) and generalist boards."""
     if not html_body:
         return []
     domain = sender_addr.rsplit("@", 1)[-1].lower() if "@" in sender_addr else ""
     base_domain = ".".join(domain.split(".")[-2:]) if domain.count(".") >= 1 else domain
+    generalist = any(domain == g or domain.endswith("." + g) for g in GENERALIST_MAIL)
     default_company = index["domain"].get(domain) or index["domain"].get(base_domain) or match_company(sender_name, index, base_domain.split(".")[0].title())
-    email_in_israel = bool(bot.ISRAEL.search(subject))
+    email_in_israel = bool(bot.ISRAEL.search(subject)) or domain.endswith(".co.il")
 
     out = {}
     tokens = html_tokens(html_body)
@@ -445,7 +471,12 @@ def parse_generic(subject, sender_name, sender_addr, html_body, index):
         title = text.strip()
         if not title or len(title) < 6 or len(title) > 180 or SKIP_LINK_TEXT.match(title) or not bot.STUDENT.search(title):
             continue
-        nearby = [n_text for n_kind, _, n_text in tokens[i + 1:i + 6] if n_kind != "link" and n_text]
+        nearby = []
+        for n_kind, _, n_text in tokens[i + 1:i + 10]:
+            if n_kind == "link":
+                break
+            if n_text:
+                nearby.append(n_text)
         company, where = default_company, ""
         if "linkedin.com" in domain:
             li_company, li_where = _extract_linkedin_meta(nearby, title)
@@ -453,14 +484,26 @@ def parse_generic(subject, sender_name, sender_addr, html_body, index):
                 company = match_company(li_company, index, default_company)
             if li_where:
                 where = li_where
+        elif generalist and nearby:
+            for sep in (" - ", " · ", " • "):
+                if sep in nearby[0]:
+                    c_part, w_part = nearby[0].split(sep, 1)
+                    if c_part.strip() and len(c_part.strip()) < 80:
+                        company = match_company(c_part.strip(), index, default_company)
+                        where = w_part.strip()
+                        break
         if not where:
             for n_text in nearby:
                 if bot.ISRAEL.search(n_text) and len(n_text) < 120:
                     where = n_text
                     break
+        posted = relative_date(nearby, mail_dt)
         israel = bool(bot.ISRAEL.search(where)) or (not where and email_in_israel)
         clean = url.split("#", 1)[0]
-        out.setdefault(clean, (company, bot.job(clean, title, clean, where, None, "", israel)))
+        j = bot.job(clean, title, clean, where, posted, "", israel)
+        if generalist and bot.grade(j) < 2 and clean_company_key(company) not in index["name"]:
+            continue
+        out.setdefault(clean, (company, j))
     return [("mail|other", company, j) for company, j in out.values()]
 
 
@@ -469,6 +512,7 @@ def parse_email(raw_bytes, companies_rows=None):
     msg = email.message_from_bytes(raw_bytes)
     subject = decode_header_text(msg.get("Subject"))
     sender_name, sender_addr = email.utils.parseaddr(decode_header_text(msg.get("From")))
+    mail_dt = message_date(msg)
     html_body, plain_body = message_bodies(msg)
     index = company_index(companies_rows or [])
     combined = (html_body + "\n" + plain_body)
@@ -479,7 +523,7 @@ def parse_email(raw_bytes, companies_rows=None):
     if not jobs and ("myworkday" in sender_addr.lower() or "myworkdayjobs.com" in combined.lower()):
         jobs = parse_workday(subject, sender_name, html_body, plain_body, index)
     if not jobs:
-        jobs = parse_generic(subject, sender_name, sender_addr, html_body, index)
+        jobs = parse_generic(subject, sender_name, sender_addr, html_body, mail_dt, index)
     return jobs
 
 
