@@ -2,6 +2,9 @@ name: scan
 on:
   schedule:
     - cron: "3-58/5 * * * *"   # every 5 minutes, the shortest GitHub allows; busy hours can delay a run
+  push:                      # also right after a change to the bot
+    branches: [main]
+    paths: [bot.py, companies.csv, save_state.sh, .github/workflows/scan.yml]
   workflow_dispatch:
     inputs:
       command:

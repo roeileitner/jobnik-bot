@@ -11,12 +11,14 @@ It reads public job pages and writes to one place, your Telegram chat. It never 
 Order of this file: settings, filter, downloading, one reader per kind of job board, Telegram, scanning.
 """
 import concurrent.futures as cf
+import contextlib
 import csv
 import gzip
 import hashlib
 import html
 import json
 import os
+import random
 import re
 import sys
 import threading
@@ -41,10 +43,12 @@ SCAN_EVERY_MINUTES = 5
 WORKERS = 24            # boards read at the same time
 PER_HOST = 4            # ... but never more than this many at once on one website
 TIMEOUT = 20            # seconds
+SHARED_SITES = {"myworkdayjobs.com": 0.25}  # many companies on one system: read as one website, with this many seconds between requests
+GIVE_UP_AFTER = 8       # refusals by a shared site in one scan; the rest of its boards then wait for the next scan
 MAX_BYTES = 30_000_000
 LONGEST_DOWNLOAD = 60   # seconds for one whole answer, so that one very slow website cannot hold up the scan
 SUMMARY_HOUR = 9        # the daily "still alive" message, Israel time
-MIN_GAP_MINUTES = {"sitemap": 15, "elbit": 10, "links": 9, "eightfold": 9, "avature": 9, "weka": 9}  # large files or strict sites: read less often than every scan
+MIN_GAP_MINUTES = {"sitemap": 15, "elbit": 10, "links": 9, "eightfold": 9, "avature": 9, "weka": 9, "workday": 9}  # large files or strict sites: read less often than every scan
 USER_AGENT = "Mozilla/5.0 (compatible; student-job-bot/1.0; personal job alerts)"
 
 # ---------------------------------------------------------------- filter: which jobs are sent
@@ -102,11 +106,26 @@ def in_israel(job):
 
 # ---------------------------------------------------------------- downloading
 _hosts, _hosts_lock = {}, threading.Lock()
+_next_turn, _refusals = {}, {}  # shared sites: when the next request may start, how often they refused in this scan
+
+
+@contextlib.contextmanager
+def wait_turn(host):
+    """Space out the requests to a site that many companies share."""
+    if host in SHARED_SITES:
+        with _hosts_lock:
+            if _refusals.get(host, 0) >= GIVE_UP_AFTER:
+                raise RuntimeError(f"{host} refuses requests for now")
+            start = max(time.time(), _next_turn.get(host, 0))
+            _next_turn[host] = start + SHARED_SITES[host]
+        time.sleep(max(0, start - time.time()))
+    yield
 
 
 def download(url, body=None, headers=None):
     """GET (or POST when there is a body) one address and return its text. One retry for a passing fault."""
     host = urllib.parse.urlsplit(url).netloc
+    host = next((site for site in SHARED_SITES if host.endswith("." + site)), host)
     with _hosts_lock:
         gate = _hosts.setdefault(host, threading.Semaphore(PER_HOST))
     head = {"User-Agent": USER_AGENT, "Accept": "application/json, text/html;q=0.9, */*;q=0.8",
@@ -116,7 +135,7 @@ def download(url, body=None, headers=None):
         data, head["Content-Type"] = json.dumps(body).encode(), "application/json"
     for attempt in (1, 2):
         try:
-            with gate, urllib.request.urlopen(urllib.request.Request(url, data, head), timeout=TIMEOUT) as answer:
+            with gate, wait_turn(host), urllib.request.urlopen(urllib.request.Request(url, data, head), timeout=TIMEOUT) as answer:
                 parts, size, started = [], 0, time.time()
                 while part := answer.read1(1 << 16):
                     parts.append(part)
@@ -130,6 +149,11 @@ def download(url, body=None, headers=None):
                     raw = gzip.decompress(raw)
                 return raw.decode(answer.headers.get_content_charset() or "utf-8", "replace")
         except urllib.error.HTTPError as error:
+            if error.code == 429 and host in SHARED_SITES:  # everybody waits, not only this board
+                pause = error.headers.get("Retry-After") or ""
+                with _hosts_lock:
+                    _refusals[host] = _refusals.get(host, 0) + 1
+                    _next_turn[host] = max(_next_turn.get(host, 0), time.time() + min(int(pause) if pause.isdigit() else 10, 30))
             if attempt == 2 or error.code not in (429, 500, 502, 503, 504):
                 raise
             if error.code == 429:
@@ -162,9 +186,9 @@ def when(value):
     return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
 
 
-def job(id, title, url, where="", posted=None, kind="", israel=False):
+def job(id, title, url, where="", posted=None, kind="", israel=False, updated=None):
     return {"id": str(id), "title": html.unescape(title or "").strip(), "url": url or "", "where": where or "",
-            "posted": when(posted), "kind": kind or "", "israel": israel}
+            "posted": when(posted), "updated": when(updated), "kind": kind or "", "israel": israel}
 
 
 # ---------------------------------------------------------------- one reader per kind of job board
@@ -217,7 +241,7 @@ def comeet(board):
         place = j.get("location") or {}
         out.append(job(j["uid"], j["name"], j.get("url_detected_page") or j.get("url_comeet_hosted_page") or j.get("url_active_page"),
                        ", ".join(filter(None, dict.fromkeys([place.get("name"), place.get("city")]))), None,
-                       f"{j.get('employment_type') or ''} {j.get('experience_level') or ''}", place.get("country") == "IL"))
+                       f"{j.get('employment_type') or ''} {j.get('experience_level') or ''}", place.get("country") == "IL", j.get("time_updated")))
     return out
 
 
@@ -246,8 +270,26 @@ def recruitee(board):
             for j in get_json(f"https://{board}.recruitee.com/api/offers/")["offers"]]
 
 
+_plans = {}  # Workday boards: the searches that find their jobs in Israel, and until when these may be reused
+
+
 def workday(board):
-    """host/tenant/site. Uses the site's own location filter (a plain "Israel", or else every Israeli city it lists)."""
+    """host/tenant/site. Uses the site's own location filter (a plain "Israel", or else every Israeli city it lists).
+    Workday counts the requests for all companies together. So the whole list is read every few hours, and in between
+    only its top: the newest jobs come first."""
+    plan = _plans.pop(board, None)  # a search that fails is not used again
+    if plan and plan["until"] > time.time():
+        jobs = workday_jobs(board, plan["searches"], newest=True)
+        if jobs:
+            _plans[board] = plan
+            return jobs
+    searches = workday_searches(board)
+    jobs = workday_jobs(board, searches)
+    _plans[board] = {"searches": searches, "until": int(time.time() + random.uniform(4, 8) * 3600)}
+    return jobs
+
+
+def workday_searches(board):
     host, tenant, site = board.split("/")
     api = f"https://{host}/wday/cxs/{tenant}/{site}"
     ask = lambda facets, words, offset: get_json(api + "/jobs", {"appliedFacets": facets, "limit": 20, "offset": offset, "searchText": words})
@@ -276,12 +318,19 @@ def workday(board):
             searches.append(({**here, "workerSubType": student_types}, "", "student", True))
     if not plain:  # a list of cities can miss a new one
         searches += [({}, "Israel student", "", False), ({}, "Israel intern", "", False)]
-    out = {}
+    return searches
+
+
+def workday_jobs(board, searches, newest=False):
+    host, tenant, site = board.split("/")
+    api, out = f"https://{host}/wday/cxs/{tenant}/{site}", {}
+    ask = lambda facets, words, offset: get_json(api + "/jobs", {"appliedFacets": facets, "limit": 20, "offset": offset, "searchText": words})
     for chosen, words, kind, israel in searches:
-        offset, total = 0, 1
-        while offset < min(total, 60 if words else 600):
+        offset, total, fresh = 0, 1, True
+        while offset < min(total, 60 if words else 600) and (fresh or not newest):
             page = ask(chosen, words, offset)
             total = total if offset else page.get("total", 0)  # later pages report 0
+            fresh = not words and re.search("today|yesterday", ((page.get("jobPostings") or [{}])[-1].get("postedOn") or ""), re.I)
             for j in page.get("jobPostings") or []:
                 path = j.get("externalPath")
                 if not path or (path in out and not kind):
@@ -451,7 +500,9 @@ def avature(address):
             raise ValueError("no job feed")
         for item in re.findall(r"<item>(.*?)</item>", page, re.S):
             title, place, url = (re.search(rf"<{tag}>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</{tag}>", item, re.S)[1].strip() for tag in ("title", "description", "link"))
-            out[url] = job(url.rsplit("/", 1)[-1], html.unescape(title), url, html.unescape(place), None, "", not place)
+            day = re.search(r"<pubDate>\w+, (\d+ \w+ \d{4})", item)
+            out[url] = job(url.rsplit("/", 1)[-1], html.unescape(title), url, html.unescape(place),
+                           day and datetime.strptime(day[1], "%d %b %Y").strftime("%Y-%m-%d"), "", not place)
     return list(out.values())
 
 
@@ -520,13 +571,34 @@ def link(j):
     return f'<a href="{html.escape(j["url"], quote=True)}">{html.escape(j["title"][:200])}</a>'
 
 
+def look_up_date(j):
+    """Some lists have no dates, but the page of the job itself often does. Only used for jobs that are about to be sent."""
+    if not j["posted"] and not j["updated"]:
+        # Workday lists say only "30+ days ago"; the data behind the page of the job has the day
+        address = re.sub(r"^https://([^./]+)(\.[^/]*myworkdayjobs\.com)/([^/]+)/job/", r"https://\1\2/wday/cxs/\1/\3/job/", j["url"])
+        try:
+            found = re.search(r'\\?"(?:datePosted|postDateInGMT|postingDate|startDate)\\?"\s*:\s*\\?"(\d{4}-\d\d-\d\d[^"\\]*)', download(address))
+            j["posted"] = when(found[1]) if found else None
+        except Exception:  # an alert without a date is better than no alert
+            pass
+    return j
+
+
+def date_text(j, short=False):
+    day = j["posted"] or j["updated"]
+    if not day:
+        return "no date given"
+    exact = day.strftime("%H%M") != "0000"  # some boards give only the day
+    day = day.astimezone(ISRAEL_TIME) if exact else day
+    text = day.strftime("%d %b" + " %Y" * (not short or day.year != datetime.now(ISRAEL_TIME).year) + ", %H:%M" * (exact and not short))
+    return ("" if short else "Posted ") + text if j["posted"] else ("updated " if short else "Updated ") + text
+
+
 def alert(company, j, star):
     lines = [f"{'⭐' if star else '🔔'} <b>{html.escape(company)}</b>", link(j)]
     if j["where"]:
         lines.append("📍 " + html.escape(j["where"][:120]))
-    if j["posted"]:
-        exact = j["posted"].strftime("%H%M") != "0000"  # some boards give only the day
-        lines.append("🗓 Posted " + (j["posted"].astimezone(ISRAEL_TIME) if exact else j["posted"]).strftime("%d %b %Y" + ", %H:%M" * exact))
+    lines.append("🗓 " + date_text(j)[0].upper() + date_text(j)[1:])
     return "\n".join(lines)
 
 
@@ -560,6 +632,7 @@ def save_state(state):
     for id in [k for k, d in state["seen"].items() if d < old]:  # change it in place: scan() keeps using the same dictionary
         del state["seen"][id]
     del state["sent"][:-300]
+    state["workday"] = dict(_plans)
     with open(STATE + ".tmp", "w", encoding="utf-8") as f:
         json.dump(state, f, indent=0, sort_keys=True)
     os.replace(STATE + ".tmp", STATE)
@@ -572,8 +645,10 @@ def memory_id(key, j):
 
 def read_all(rows):
     """Read all boards at once. Yields (row, jobs, error) as soon as each board answers."""
-    with cf.ThreadPoolExecutor(WORKERS) as pool:
-        waiting = {pool.submit(READERS[r["ats"]], r["board"]): r for r in rows}
+    _refusals.clear()
+    rows = random.sample(rows, len(rows))  # if a shared site stops answering halfway, it is not always the same boards that miss out
+    with cf.ThreadPoolExecutor(WORKERS) as pool, cf.ThreadPoolExecutor(PER_HOST) as slow:  # waiting for a shared site must not hold up the others
+        waiting = {(slow if any(s in r["board"] for s in SHARED_SITES) else pool).submit(READERS[r["ats"]], r["board"]): r for r in rows}
         for done in cf.as_completed(waiting):
             try:
                 yield waiting[done], done.result(), None
@@ -584,10 +659,12 @@ def read_all(rows):
 def scan():
     state, now, today = load_state(), time.time(), datetime.now(timezone.utc).strftime("%Y-%m-%d")
     boards, seen = state["boards"], state["seen"]
+    _plans.clear()
+    _plans.update(state.get("workday", {}))
     rows = []
     for r in load_companies():
         gap = MIN_GAP_MINUTES.get(r["ats"], 0) * 60
-        if now - boards.get(key_of(r), {}).get("read", 0) >= gap - 30:
+        if now - boards.get(key_of(r), {}).get("read", state.get("tried", {}).get(key_of(r), 0)) >= gap - 30:
             rows.append(r)
     first_time, failed, sent = [], [], 0
     try:
@@ -602,8 +679,11 @@ def scan():
                         info["read"] = int(now)  # a site that says "too many requests" is left alone for a while too
                 else:
                     state.setdefault("never", {})[key] = error
+                    if r["ats"] in MIN_GAP_MINUTES:
+                        state.setdefault("tried", {})[key] = int(now)
                 continue
             state.setdefault("never", {}).pop(key, None)
+            state.setdefault("tried", {}).pop(key, None)
             wanted = [(grade(j), j) for j in jobs if j["url"].startswith("https://")]
             wanted = [(g, j) for g, j in wanted if g]
             if info is None:  # first look at this company: its open jobs go into one list at the end
@@ -616,7 +696,7 @@ def scan():
             for g, j in wanted:
                 id, same = memory_id(key, j), (j["title"], j["where"])
                 if id not in seen and same not in told:
-                    telegram(alert(r["name"], j, g == 2))
+                    telegram(alert(r["name"], look_up_date(j), g == 2))
                     sent += 1
                     told.add(same)
                     state["sent"].append(int(now))
@@ -626,10 +706,12 @@ def scan():
         if first_time:
             found = sorted(((-g, name.lower(), name, j, memory_id(key, j)) for key, name, w in first_time for g, j in w), key=lambda x: x[:2])
             found = [x for x in found if x[4] not in seen]  # already sent in a list that was cut off halfway
+            with cf.ThreadPoolExecutor(PER_HOST) as pool:
+                list(pool.map(look_up_date, [x[3] for x in found]))
             head = f"📋 <b>{len(found)} student jobs already open</b> at {len(first_time)} newly added companies\n"
             for start in range(0, len(found), 10):  # each part is remembered as soon as Telegram accepted it
                 part = found[start:start + 10]
-                telegram("\n".join([head] * (start == 0) + [f"{'⭐' if g == -2 else '▫️'} <b>{html.escape(name)}</b>: {link(j)}" for g, _, name, j, _ in part]))
+                telegram("\n".join([head] * (start == 0) + [f"{'⭐' if g == -2 else '▫️'} <b>{html.escape(name)}</b>: {link(j)} · {date_text(j, short=True)}" for g, _, name, j, _ in part]))
                 seen.update({id: today for *_, id in part})
                 save_state(state)
             for key, _, w in first_time:

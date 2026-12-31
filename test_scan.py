@@ -35,7 +35,42 @@ def scan():
     return [m for m in sent if "Bot is running" not in m]
 
 
+def test_workday():
+    """Workday: the whole list now and then, in between only the newest jobs. A pretend server counts the requests."""
+    postings, asked, board = [], [0], "x.wd1.myworkdayjobs.com/x/y"
+
+    def add(title, number, posted):
+        postings.insert(0, {"title": title, "externalPath": f"/job/Haifa/{number}", "locationsText": "Haifa, Israel", "postedOn": posted})
+
+    def server(url, body=None, headers=None):
+        asked[0] += 1
+        if not body["appliedFacets"]:
+            return {"total": 900, "jobPostings": [], "facets": [{"facetParameter": "locationCountry", "values": [{"id": "IL", "descriptor": "Israel"}]}]}
+        start = body["offset"]
+        return {"total": 0 if start else len(postings), "jobPostings": postings[start:start + 20]}
+
+    def read():
+        asked[0] = 0
+        return len(bot.workday(board)), asked[0]
+    for n in range(75):
+        add(f"Engineer {n}", f"E{n}", "Posted 9 Days Ago")
+    real, bot.get_json = bot.get_json, server
+    try:
+        assert read() == (75, 5) and read() == (20, 1), "everything first, then only the top"
+        add("C++ Student", "S1", "Posted Today")
+        assert any(bot.grade(j) for j in bot.workday(board)), "a new job is at the top"
+        for n in range(30):
+            add(f"New {n}", f"N{n}", "Posted Today")
+        assert read() == (40, 2), "many new jobs on one day: goes on until older ones"
+        bot._plans[board]["until"] = 0
+        assert read() == (106, 7), "everything again after some hours"
+    finally:
+        bot.get_json = real
+        bot._plans.clear()
+
+
 def main():
+    test_workday()
     folder = tempfile.mkdtemp()
     bot.STATE, bot.COMPANIES = os.path.join(folder, "state.json"), os.path.join(folder, "companies.csv")
     bot.telegram = fake_telegram
@@ -90,6 +125,16 @@ def main():
     with open(bot.STATE, encoding="utf-8") as f:
         public = logs.getvalue() + f.read()  # on GitHub everybody can read the logs and the saved state
     assert "sent 1" in public and '"seen"' in public and not re.search("student|intern|example\\.com", public, re.I), "no job titles in public"
+
+    day = bot.when("2026-12-10")
+    assert bot.date_text(bot.job(1, "x", "", posted="2026-12-10")) == "Posted 10 Dec 2026"
+    assert bot.date_text(bot.job(1, "x", "", updated="2020-12-10"), short=True) == "updated 10 Dec 2020", "an update is not called a posting date"
+    real, bot.download = bot.download, lambda url: r'{\"datePosted\":\"2026-12-10\"}' if "good" in url else 1 / 0
+    try:
+        assert bot.look_up_date(bot.job(1, "x", "https://good"))["posted"] == day
+        assert bot.date_text(bot.look_up_date(bot.job(1, "x", "https://bad"))) == "no date given", "a broken page does not stop the alert"
+    finally:
+        bot.download = real
 
     pages = {  # small copies of how these sites write their lists
         "links": '<a href="/jobs/1">C++ Student</a><p>Israel</p><a href="/jobs/2">Data Student</a><p>London</p>',
